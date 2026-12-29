@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: medium
 rank: 9
-status: accepted
+status: review
 ---
 
 # verify-red must not test HEAD with code built from the base
@@ -22,5 +22,5 @@ Give the base run its own target directory, or force the workspace crates to reb
 
 ## Acceptance Criteria
 
-- [ ] `verify-red` passes for a test that fails on the base and passes on the working tree, when the working tree was built before and not touched since.
-- [ ] After `verify-red`, `cargo test` in the working tree runs the working tree's code.
+- [x] `verify-red` passes for a test that fails on the base and passes on the working tree, when the working tree was built before and not touched since.
+- [x] After `verify-red`, `cargo test` in the working tree runs the working tree's code.

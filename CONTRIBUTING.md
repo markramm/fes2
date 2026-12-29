@@ -78,7 +78,7 @@ scripts/heavy_lock --non-blocking -- cargo test --workspace
 
 A full check run (Clippy and tests, with and without default features) leaves several GB in `target/debug`, and it grows as you work.
 
-- **Clean debug output:** `cargo clean --profile dev` removes `target/debug` and keeps `target/release`. Plain `cargo clean` deletes both, including a release `fes` that your `PATH` may reach through a symlink.
+- **Clean debug output:** `cargo clean --profile dev` removes `target/debug` and keeps `target/release`. It also keeps `target/verify-red-base`, which you can delete at any time. Plain `cargo clean` deletes everything in `target/`, including a release `fes` that your `PATH` may reach through a symlink.
 - **Short-lived worktrees and agent runs:** `export CARGO_INCREMENTAL=0` skips the state cargo saves to speed up small rebuilds. Leave it unset where you edit and rebuild often.
 - **Builds outside the repository:** if you point a build at a temporary folder, delete the folder when you finish.
 - **Debug info:** workspace crates build with `debug = "line-tables-only"`, so backtraces show file and line, but a debugger cannot show local variables. For a debugger session, build with `CARGO_PROFILE_DEV_DEBUG=full`.
@@ -133,7 +133,7 @@ When fixing a bug or changing observable behavior, prove your new test fails on 
 ./scripts/verify-red <test_filter> main
 ```
 
-`scripts/verify-red` shares `CARGO_TARGET_DIR` to stay fast, verifies that the test compiles and fails on an assertion against base, confirms it passes on your working tree, and records a receipt in `.git/fes2-red-receipt.json`.
+`scripts/verify-red` builds the base in its own `target/verify-red-base`, so cargo does not take the base's build for your working tree's. The first run there compiles every dependency again; later runs reuse them. The script verifies that the test compiles and fails on an assertion against base, confirms it passes on your working tree, and records a receipt in `.git/fes2-red-receipt.json`.
 
 - **New public API that cannot compile on base:** `./scripts/verify-red --bootstrap`
 - **Behavior-preserving refactor covered by existing tests:** `./scripts/verify-red --refactor`
