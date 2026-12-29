@@ -6,6 +6,7 @@ use crate::artifact::{
     ArtifactAttachLayerRequest, ArtifactAttachRequest, ArtifactIngestProvisoRequest,
     ArtifactSliceRequest, ArtifactVerifyRequest,
 };
+use crate::changes::ChangesRequest;
 use crate::claims::ClaimsRequest;
 use crate::epistemic::EpistemicState;
 use crate::meta::{MetaIngestProvisoRequest, MetaInlineRequest, MetaKind, MetaStaleDiffRequest};
@@ -454,6 +455,7 @@ define_request_enum! {
         MetaResolve(MetaResolveRequest) => "meta_resolve",
         MetaList(MetaListRequest) => "meta_list",
         Claims(ClaimsRequest) => "claims",
+        Changes(ChangesRequest) => "changes",
         MetaStaleDiff(MetaStaleDiffRequest) => "meta_stale_diff",
         MetaIngestProviso(MetaIngestProvisoRequest) => "meta_ingest_proviso",
         MetaInline(MetaInlineRequest) => "meta_inline",

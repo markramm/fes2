@@ -62,6 +62,8 @@ pub(crate) fn render_text_outcome(outcome: &Outcome, view: RenderView) -> String
         Outcome::Write(w) => render_write_text(w, view),
         Outcome::Meta(m) => render_meta_text(m, view),
         Outcome::Claims(c) => render_claims_text(c),
+        Outcome::Changes(c) => crate::render::changes::render_changes_text(c),
+        Outcome::GitChanges(g) => crate::render::changes::render_git_changes_text(g),
         Outcome::MetaStaleDiff(m) => render_meta_stale_diff_text(m),
         Outcome::MetaInline(m) => render_meta_inline_text(m),
         Outcome::Neighbors(n) => render_neighbors_text(n),

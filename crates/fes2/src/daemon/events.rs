@@ -1,6 +1,7 @@
 //! The events the daemon broadcasts after a request changes something: the event name for each
 //! kind of request, the KBs a subscriber must be able to read to receive it, and its payload.
 
+use fes2_engine::change_op;
 use fes2_model::{Outcome, Request};
 use serde_json::Value;
 
@@ -77,6 +78,8 @@ fn outcome_kb(outcome: &Outcome) -> Option<String> {
         | Outcome::Section(_)
         | Outcome::MetaStaleDiff(_)
         | Outcome::Claims(_)
+        | Outcome::Changes(_)
+        | Outcome::GitChanges(_)
         | Outcome::MetaInline(_)
         | Outcome::Neighbors(_)
         | Outcome::Schema(_)
@@ -115,6 +118,8 @@ fn outcome_entry_id(outcome: &Outcome) -> Option<String> {
         | Outcome::Section(_)
         | Outcome::MetaStaleDiff(_)
         | Outcome::Claims(_)
+        | Outcome::Changes(_)
+        | Outcome::GitChanges(_)
         | Outcome::MetaInline(_)
         | Outcome::Neighbors(_)
         | Outcome::Schema(_)
@@ -151,6 +156,8 @@ fn outcome_changed_layers(outcome: &Outcome) -> Vec<String> {
         | Outcome::Meta(_)
         | Outcome::MetaStaleDiff(_)
         | Outcome::Claims(_)
+        | Outcome::Changes(_)
+        | Outcome::GitChanges(_)
         | Outcome::MetaInline(_)
         | Outcome::Neighbors(_)
         | Outcome::Schema(_)
@@ -198,6 +205,8 @@ fn sanitized_event_payload(outcome: &Outcome) -> Value {
         | Outcome::Write(_)
         | Outcome::MetaStaleDiff(_)
         | Outcome::Claims(_)
+        | Outcome::Changes(_)
+        | Outcome::GitChanges(_)
         | Outcome::MetaInline(_)
         | Outcome::Neighbors(_)
         | Outcome::Schema(_)
@@ -314,6 +323,8 @@ fn lease_changed_event(outcome: &Outcome) -> Option<DaemonEvent> {
         | Outcome::Meta(_)
         | Outcome::MetaStaleDiff(_)
         | Outcome::Claims(_)
+        | Outcome::Changes(_)
+        | Outcome::GitChanges(_)
         | Outcome::MetaInline(_)
         | Outcome::Neighbors(_)
         | Outcome::Schema(_)
@@ -339,94 +350,26 @@ fn lease_changed_event(outcome: &Outcome) -> Option<DaemonEvent> {
     }
 }
 
+/// The event for the change `req` made. [`change_op`] names it, the same name the change log
+/// records, so the stream and `fes changes` always agree on what happened.
 pub fn event_for_request(req: &Request, outcome: &Outcome) -> Option<DaemonEvent> {
-    let payload = || sanitized_event_payload(outcome);
-    let single = |name: &'static str| {
-        outcome_kb(outcome).map(|kb| {
-            DaemonEvent::for_kb(name, kb, payload())
+    match change_op(req, outcome)? {
+        "lease.changed" => lease_changed_event(outcome),
+        "commit.created" => {
+            let Outcome::Commit(co) = outcome else {
+                return None;
+            };
+            Some(DaemonEvent::for_kbs(
+                "commit.created",
+                co.committed_kbs.clone(),
+                sanitized_event_payload(outcome),
+            ))
+        }
+        name => outcome_kb(outcome).map(|kb| {
+            DaemonEvent::for_kb(name, kb, sanitized_event_payload(outcome))
                 .with_id(outcome_entry_id(outcome))
                 .with_changed_layers(outcome_changed_layers(outcome))
-        })
-    };
-    match req {
-        Request::Create(c) if !c.dry_run => single("entry.created"),
-        Request::Patch(p) if !p.dry_run => single("entry.patched"),
-        Request::Move(m) if !m.dry_run => single("entry.moved"),
-        Request::Delete(d) if !d.dry_run => single("entry.deleted"),
-        Request::MetaAppend(_) | Request::MetaIngestProviso(_) => single("meta.appended"),
-        Request::MetaResolve(_) => single("meta.resolved"),
-        Request::ArtifactAttach(_) => single("artifact.attached"),
-        Request::ArtifactAttachLayer(_) => single("artifact.layer_attached"),
-        Request::ArtifactIngestProviso(_) => single("artifact.ingested"),
-        Request::QueueClaim(_)
-        | Request::QueueHeartbeat(_)
-        | Request::QueueTransition(_)
-        | Request::QueueSubmit(_)
-        | Request::QueueReview(_)
-        | Request::QueuePullNext(_) => lease_changed_event(outcome),
-        Request::QueuePark(_) => single("entry.patched"),
-        Request::QueueUnpark(u) if !u.dry_run => {
-            if matches!(outcome, Outcome::Write(w) if w.changed) {
-                single("entry.patched")
-            } else {
-                None
-            }
-        }
-        Request::QueueAbsorb(_) => single("meta.appended"),
-        Request::QueueRelease(_) => {
-            if matches!(outcome, Outcome::Lease(l) if l.action == "noop") {
-                None
-            } else {
-                lease_changed_event(outcome)
-            }
-        }
-        Request::Orient(o) if o.claim_worker.is_some() => lease_changed_event(outcome),
-        Request::Commit(c) if !c.dry_run => {
-            if let Outcome::Commit(co) = outcome {
-                if co.commit_sha.is_some() {
-                    return Some(DaemonEvent::for_kbs(
-                        "commit.created",
-                        co.committed_kbs.clone(),
-                        payload(),
-                    ));
-                }
-            }
-            None
-        }
-        Request::Init(_)
-        | Request::Orient(_)
-        | Request::Query(_)
-        | Request::Get(_)
-        | Request::GetMany(_)
-        | Request::Section(_)
-        | Request::Create(_)
-        | Request::Patch(_)
-        | Request::Move(_)
-        | Request::Delete(_)
-        | Request::MetaList(_)
-        | Request::Claims(_)
-        | Request::MetaStaleDiff(_)
-        | Request::MetaInline(_)
-        | Request::Neighbors(_)
-        | Request::Schema(_)
-        | Request::Lint(_)
-        | Request::Feedback(_)
-        | Request::QueueBoard(_)
-        | Request::QueueReady(_)
-        | Request::QueueCheckReady(_)
-        | Request::QueueReviewQueue(_)
-        | Request::QueueOldest(_)
-        | Request::QueueRetestDue(_)
-        | Request::QueueAsks(_)
-        | Request::QueueUnpark(_)
-        | Request::QueuePulse(_)
-        | Request::Commit(_)
-        | Request::ArtifactVerify(_)
-        | Request::ArtifactSlice(_)
-        | Request::Migrate(_)
-        | Request::CacheGc(_)
-        | Request::Sync { .. }
-        | Request::Health => None,
+        }),
     }
 }
 

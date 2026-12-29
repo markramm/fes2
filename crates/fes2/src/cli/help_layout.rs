@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 const CORE_COMMANDS: &[&str] = &[
     "status",
     "pulse",
+    "changes",
     "orient",
     "query",
     "get",

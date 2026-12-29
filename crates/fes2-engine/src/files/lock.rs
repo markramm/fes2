@@ -45,6 +45,35 @@ impl KbWriteLock {
     }
 }
 
+impl KbWriteLock {
+    /// The lock a sync that no request asked for takes before indexing the KB. It must not
+    /// index while another process holds the write lock: it would see that process's half-done
+    /// write and report it as an outside edit. If this cache already holds the KB
+    /// (`may_skip`), the sync skips it this round, since the holder syncs it before letting go:
+    /// `Err(SkipSync)`. If not, the request needs the KB indexed, so the sync waits for the
+    /// lock. `Ok(None)` when the KB has no lock file (no FeS2 write has happened there) or it
+    /// cannot be opened: the sync goes ahead without one.
+    pub(crate) fn for_sync(handle: &KbHandle, may_skip: bool) -> Result<Option<Self>, SkipSync> {
+        let path = handle.root_dir().join(".kb").join(".write.lock");
+        let Ok(file) = OpenOptions::new().read(true).open(path) else {
+            return Ok(None);
+        };
+        let locked = if may_skip {
+            match file.try_lock_shared() {
+                Ok(()) => true,
+                Err(std::fs::TryLockError::WouldBlock) => return Err(SkipSync),
+                Err(std::fs::TryLockError::Error(_)) => false,
+            }
+        } else {
+            file.lock_shared().is_ok()
+        };
+        Ok(locked.then_some(Self { file }))
+    }
+}
+
+/// Another process holds the KB's write lock, and the sync may leave the KB for this round.
+pub(crate) struct SkipSync;
+
 impl Drop for KbWriteLock {
     fn drop(&mut self) {
         let _ = self.file.unlock();

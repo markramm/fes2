@@ -139,6 +139,13 @@ impl SqliteIndex {
             (&prev_md_ids, &mut dirty_entry_ids, &mut stats),
         )?;
         tx.commit().map_err(sql_err)?;
+        // A KB indexed for the first time has no history to report.
+        if prev_schema_hash.is_some() {
+            let found = self.found_changes(src.kb_name, force_full, &stats);
+            // The index is already committed; a change log that cannot be written must not
+            // fail the sync, or the change would never be found again.
+            let _ = self.note_found_changes(found);
+        }
         Ok(stats)
     }
 }

@@ -146,6 +146,15 @@ pub(crate) fn render_claims_markdown(c: &ClaimsOutcome) -> String {
     lines.join("\n")
 }
 
+/// The claim IDs, one per line, each passed through `show`.
+pub(crate) fn claim_ids(c: &ClaimsOutcome, show: impl Fn(&str) -> String) -> String {
+    c.claims
+        .iter()
+        .filter_map(|item| item.id.as_deref().map(&show))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub(crate) fn summarize_claims_mcp(c: &ClaimsOutcome) -> String {
     let mut lines = vec![format!(
         "[{}] {} [{}] claims={}/{}",

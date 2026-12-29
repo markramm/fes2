@@ -7,7 +7,8 @@ use crate::authz::{Authorizer, ScopedLibrary};
 use crate::library::LibraryContext;
 use crate::sync::{exec_sync, SyncDispatchMeta};
 use crate::{
-    artifact, cache, claims, commit, lint, meta, migrate, orient, queue, read, schema, write,
+    artifact, cache, changes, claims, commit, lint, meta, migrate, orient, queue, read, schema,
+    write,
 };
 use fes2_index::{SemanticQueryContext, SqliteIndex, SqliteReadPool};
 use fes2_model::{Capability, ErrorCode, FesError, Outcome, Principal, Request};
@@ -52,6 +53,7 @@ pub fn is_read_only_request(request: &Request) -> bool {
         | Request::Neighbors(_)
         | Request::MetaList(_)
         | Request::Claims(_)
+        | Request::Changes(_)
         | Request::MetaStaleDiff(_)
         | Request::Lint(_)
         | Request::QueueBoard(_)
@@ -298,6 +300,7 @@ pub(crate) fn dispatch_read_only(
         }
         Request::MetaList(req) => read::exec_meta_list(scoped, index, &req).map(Outcome::Meta),
         Request::Claims(req) => claims::exec_claims(scoped, index, &req).map(Outcome::Claims),
+        Request::Changes(req) => changes::exec_changes(scoped, index, &req),
         Request::MetaStaleDiff(req) => {
             meta::exec_meta_stale_diff(scoped, index, &req).map(Outcome::MetaStaleDiff)
         }
@@ -397,6 +400,7 @@ pub(crate) fn dispatch_with_index(
         }
         Request::MetaList(req) => read::exec_meta_list(scoped, index, &req).map(Outcome::Meta),
         Request::Claims(req) => claims::exec_claims(scoped, index, &req).map(Outcome::Claims),
+        Request::Changes(req) => changes::exec_changes(scoped, index, &req),
         Request::MetaStaleDiff(req) => {
             meta::exec_meta_stale_diff(scoped, index, &req).map(Outcome::MetaStaleDiff)
         }
@@ -564,6 +568,7 @@ fn dispatch_queue_request(
         | Request::MetaResolve(_)
         | Request::MetaList(_)
         | Request::Claims(_)
+        | Request::Changes(_)
         | Request::MetaStaleDiff(_)
         | Request::MetaIngestProviso(_)
         | Request::MetaInline(_)

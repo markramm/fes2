@@ -58,6 +58,8 @@ fn summarize_outcome_with_mask(
         Outcome::Write(w) => summarize_write(w),
         Outcome::Meta(m) => summarize_meta(m),
         Outcome::Claims(c) => summarize_claims_mcp(c),
+        Outcome::Changes(c) => crate::render::changes::summarize_changes_mcp(c),
+        Outcome::GitChanges(g) => crate::render::changes::render_git_changes_text(g),
         Outcome::MetaStaleDiff(m) => summarize_meta_stale_diff(m),
         Outcome::MetaInline(m) => format!(
             "[{}] meta inline (dry_run={}): scanned={}, updated={}",
