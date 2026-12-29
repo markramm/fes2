@@ -48,9 +48,13 @@ An existing directory with no KB in it keeps today's behaviour.
 
 ## Outcome (2026-12-29)
 
-- The check runs once, where the CLI reads `-C`, before any library, cache or daemon is used. `mcp`, `serve` and the commands that do not go through the engine (`status`, `adopt`, `library`, `feedback`, `mcp-setup`) all pass there. It fails with `INVALID_ARGUMENT`, exit 2.
-- `init` and `demo` accept a `-C` directory that does not exist, because they create it. They refuse a file.
-- A directory that cannot be inspected for lack of permission is not refused, because it may exist. It is reported as unreadable, as before, and `lint` now fails on it.
+- The check runs once, where the CLI reads `-C`, before any library, cache or daemon is used. `mcp`, `serve` and the commands that do not go through the engine (`status`, `adopt`, `library`, `feedback`, `mcp-setup`) all pass there. It fails with `INVALID_ARGUMENT`, exit 2, for any path not confirmed to be a directory, including one below a locked folder.
+- `init` and `demo` do not refuse a missing `-C` directory. `init <dir>` and `demo --dir <dir>` create their target below it; `demo` alone does not use it. Both refuse a file.
+- A directory that is itself locked exists, so it is not refused. Discovery reports it as unreadable instead of walking up to the KB around it. It uses a library that lists the directory only if that library does not also list a KB around it. A running daemon does not answer for it.
 - `lint` with no readable KB still prints its report, then fails with the first unreadable KB's error, as `lint --kb <name>` does. That is exit 1 for the codes that mark a KB unreadable. `fes batch` uses the same exit code.
-- Not covered: the `cwd` a client sends in a request on the daemon's Unix socket. It selects the library of a daemon that is already running and does not start `fes`. A missing `cwd` there can still resolve to the default library.
+
+Follow-ups, not done here:
+
+- The `cwd` a client sends in a request on the daemon's Unix socket. It does not start `fes`; it is matched against the library of a daemon that is already running. A `cwd` that does not exist can still resolve to the default library.
+- In a library of two KBs where one is unreadable, a write without `--kb` goes to the readable one. With both readable it is refused as ambiguous. This does not depend on `-C`.
 
