@@ -216,13 +216,15 @@ fn execute_wire_request(wire: RpcWireRequest, state: &DaemonState) -> Value {
 }
 
 fn cwd_belongs_to_library(cwd: &Path, kb_roots: &[PathBuf]) -> bool {
-    let cand = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let Ok(cand) = std::fs::canonicalize(cwd) else {
+        return false;
+    };
+    if !cand.is_dir() {
+        return false;
+    }
     // It may hold a KB of its own; the client then runs the request itself and reports that.
     if fes2_engine::is_locked_dir(&cand) {
         return false;
-    }
-    if kb_roots.iter().any(|r| cand.starts_with(r)) {
-        return true;
     }
     let Ok(discovered) = fes2_engine::discover_library_roots(&cand) else {
         return false;

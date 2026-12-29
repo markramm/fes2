@@ -154,8 +154,15 @@ fn write_wire_request(
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
+    let resolved_cwd = if cwd.is_absolute() {
+        cwd.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|base| base.join(cwd))
+            .unwrap_or_else(|_| cwd.to_path_buf())
+    };
     let wire = crate::daemon::RpcWireRequest {
-        cwd: cwd.to_path_buf(),
+        cwd: resolved_cwd,
         principal: Some(principal.clone()),
         library_override,
         id: None,
