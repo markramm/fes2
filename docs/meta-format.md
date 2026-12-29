@@ -178,7 +178,7 @@ value_hash = "sha256:" + lowercase_hex(SHA-256(utf8(JCS(normalized_value))))
 ### 4.1 YAML 1.2 Core Schema -> JSON Mapping
 
 1. Parse frontmatter under the YAML 1.2 core schema.
-2. **Dates and timestamps stay JSON strings** (e.g. `2026-04-12` -> `"2026-04-12"`).
+2. **Dates and timestamps stay JSON strings** (e.g. `2026-04-12` -> `"2026-04-12"`). A plain (unquoted) timestamp with an offset becomes that instant in UTC (`2026-01-01T10:00:00+02:00` -> `"2026-01-01T08:00:00Z"`); a quoted one is a string and stays as written. `kb_meta` therefore hashes values from the file's text, not from parsed frontmatter.
 3. **Non-finite floats (`NaN`, `.inf`, `-.inf`) MUST be rejected** — never emit `Infinity`, `-Infinity`, or `NaN`.
 4. Numbers serialize per RFC 8785 §3.2.2.3 (ECMAScript `Number::toString`: `-0.0` -> `0`, `1.0` -> `1`, `118.50` -> `118.5`, fixed decimal for `[1e-6, 1e21)`, exponential `e+`/`e-` otherwise).
 5. Strings serialize per RFC 8785 §3.2.2.2 (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `< 0x20` as `\u00xx`, all other Unicode scalar values emitted literally without escaping `/`).

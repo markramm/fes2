@@ -153,7 +153,7 @@ fn lookup_field_in_map<'a>(
 /// to UTC RFC 3339 and refusing non-finite floats, `|i| > 2^53-1`, naive datetimes, non-string
 /// keys, and duplicate keys). Falls back to parsing only the target root key's YAML span if an
 /// unrelated frontmatter field fails strict JCS checks.
-pub(crate) fn resolve_strict_jcs_field_value(
+pub fn resolve_strict_jcs_field_value(
     doc: &ParsedEntry,
     field: &str,
 ) -> Result<Option<serde_json::Value>, FesError> {

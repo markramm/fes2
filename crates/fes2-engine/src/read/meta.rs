@@ -4,11 +4,13 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use fes2_model::{
-    rebuild_kb_meta, rebuild_meta_fields, Capability, EntryHit, EntryId, EntryProjection, FesError,
-    MetaRecordWithStatus, SkippedMetaLine,
+    rebuild_kb_meta_with_text, rebuild_meta_fields, Capability, EntryHit, EntryId, EntryProjection,
+    EntryText, FesError, KbMetaView, MetaFieldDecl, MetaRecord, MetaRecordWithStatus,
+    SkippedMetaLine,
 };
 use fes2_patch::{
-    compute_stale_anchor_diff, evaluate_verification_with_superseded_layers, parse_entry_lenient,
+    compute_blake3_hex, compute_stale_anchor_diff, evaluate_verification_with_superseded_layers,
+    parse_entry_lenient, resolve_strict_jcs_field_value, ParsedEntry,
 };
 use std::collections::BTreeMap;
 
@@ -47,6 +49,36 @@ fn push_unique_warning(warnings: &mut Vec<String>, warn: String) {
     }
 }
 
+/// Reads the file `proj` was made from. Gives `None` when it cannot be read or has changed since,
+/// as it can have after a read from the index.
+fn read_projected_file(handle: &KbHandle, proj: &EntryProjection) -> Option<ParsedEntry> {
+    let hash = proj.content_hash.as_str();
+    let hash = hash.strip_prefix("truncated:").unwrap_or(hash);
+    let raw = handle.read_entry_raw(&proj.path).ok()?;
+    if compute_blake3_hex(raw.as_bytes()) != hash {
+        return None;
+    }
+    parse_entry_lenient(&raw, &proj.id).ok()
+}
+
+fn build_kb_meta(
+    handle: &KbHandle,
+    proj: &EntryProjection,
+    records: &[MetaRecord],
+    declared: &[MetaFieldDecl],
+) -> KbMetaView {
+    let parsed = read_projected_file(handle, proj);
+    let hashed_value = |field: &str| {
+        let parsed = parsed.as_ref()?;
+        resolve_strict_jcs_field_value(parsed, field).ok().flatten()
+    };
+    let text = parsed.as_ref().map(|p| EntryText {
+        raw: &p.raw,
+        hashed_value: &hashed_value,
+    });
+    rebuild_kb_meta_with_text(&proj.fields, &proj.body, records, declared, text)
+}
+
 /// Populates `EntryProjection.meta_fields` (and stale/orphan diagnostics + warnings)
 /// when `GetRequest.with_meta_fields` is true. Never mixes rebuilt values into `fields`.
 pub(crate) fn hydrate_entry_meta_fields(
@@ -80,7 +112,7 @@ pub(crate) fn hydrate_entry_meta_fields(
     }
     let records = ledger.active_records;
     let rebuilt = rebuild_meta_fields(&proj.fields, &records, &declared);
-    let kb_meta = rebuild_kb_meta(&proj.fields, &proj.body, &records, &declared);
+    let kb_meta = build_kb_meta(handle, proj, &records, &declared);
     for st in &rebuilt.stale_records {
         proj.warnings.push(format!(
             "stale meta record '{}' for '{}': {}",
@@ -128,7 +160,7 @@ pub(crate) fn hydrate_indexed_entry_meta_fields(
     }
     let records = index.list_meta_records_for_entry(&proj.kb, &proj.id)?;
     let rebuilt = rebuild_meta_fields(&proj.fields, &records, &declared);
-    let kb_meta = rebuild_kb_meta(&proj.fields, &proj.body, &records, &declared);
+    let kb_meta = build_kb_meta(handle, proj, &records, &declared);
     for st in &rebuilt.stale_records {
         proj.warnings.push(format!(
             "stale meta record '{}' for '{}': {}",
