@@ -5,8 +5,8 @@ type: backlog_item
 effort: M
 kind: bug
 priority: high
-rank: 0
-status: proposed
+rank: 1
+status: accepted
 touches:
   - fes2-engine
   - fes2-index
