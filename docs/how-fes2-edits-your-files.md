@@ -129,3 +129,13 @@ Finally, confirm the knowledge base passes `fes lint` cleanly:
 ```bash
 fes lint --summary --json
 ```
+
+---
+
+## 4. Moving Entries and Rewriting Links
+
+When you move an entry with `fes move <id> <new-path>`, FeS2 rewrites every link that would break — by byte span, leaving all surrounding prose, frontmatter, comments, code spans, and fenced code blocks byte-for-byte intact:
+
+- **Wikilinks:** `[[old]]`, `[[kb:old]]`, `[[old#heading]]`, `[[old^block]]`, and `[[old|alias]]` keep their `#heading`, `^block`, and `|alias` suffixes verbatim. Qualified `[[kb:old]]` links in writable sibling KBs are rewritten too (and reported as warnings when a sibling KB is read-only).
+- **Relative Markdown links:** `[text](../old.md)` and `[text](../old.md#anchor)` are recomputed relative to each linking file's folder, and the moved file's own outgoing relative Markdown links are recomputed when its folder changes.
+- **Dry-run & CAS safety:** Pass `--dry-run` to preview every file and link that would change without touching disk. Every rewritten file is verified with a per-file `blake3` CAS check, written atomically, and recorded in `fes changes` under the mover's actor.

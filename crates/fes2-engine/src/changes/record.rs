@@ -214,6 +214,9 @@ fn absorbed_op(req: &Request, op: Option<&'static str>) -> Option<&'static str> 
     if let Request::MetaInline(m) = req {
         return (!m.dry_run).then_some("entry.patched");
     }
+    if let Request::Move(m) = req {
+        return (!m.dry_run).then_some("entry.patched");
+    }
     let artifact = matches!(
         req,
         Request::ArtifactAttach(_)

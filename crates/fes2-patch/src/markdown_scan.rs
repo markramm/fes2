@@ -447,10 +447,11 @@ fn extract_line_links_and_embeds(
     out_embeds.extend(scanned.asset_embeds);
 }
 
-pub(crate) fn scan_body_wikilink_spans(raw: &str) -> Vec<WikilinkSpan> {
+pub(crate) fn scan_body_link_spans(raw: &str) -> (Vec<WikilinkSpan>, Vec<MarkdownLinkRef>) {
     let lines = split_lines_with_offsets(raw);
     let body_start_idx = find_body_start_line_idx(raw, &lines);
-    let mut out = Vec::new();
+    let mut wikilinks = Vec::new();
+    let mut markdown_links = Vec::new();
     let mut fence = None;
     let mut prev_blank = true;
     let mut in_indented = false;
@@ -475,9 +476,14 @@ pub(crate) fn scan_body_wikilink_spans(raw: &str) -> Vec<WikilinkSpan> {
             in_indented = false;
             continue;
         }
-        out.extend(scan_line_wikilink_spans(line));
+        wikilinks.extend(scan_line_wikilink_spans(line));
+        markdown_links.extend(scan_line_markdown_links(line));
     }
-    out
+    (wikilinks, markdown_links)
+}
+
+pub(crate) fn scan_body_wikilink_spans(raw: &str) -> Vec<WikilinkSpan> {
+    scan_body_link_spans(raw).0
 }
 
 fn find_body_start_line_idx(raw: &str, lines: &[RawLine<'_>]) -> usize {

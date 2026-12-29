@@ -394,6 +394,7 @@ mod tests {
             diff: None,
             epistemic_state: EpistemicState::Unverified,
             warnings: Vec::new(),
+            link_rewrites: Vec::new(),
         })
     }
 

@@ -67,6 +67,8 @@ mod migrate;
 mod migrate_meta_ux;
 #[path = "../mounts_and_embeds.rs"]
 mod mounts_and_embeds;
+#[path = "../move_rewrites_links.rs"]
+mod move_rewrites_links;
 #[path = "../nested_ref_lint_and_graph.rs"]
 mod nested_ref_lint_and_graph;
 #[path = "../optin_claims_edges.rs"]

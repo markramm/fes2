@@ -4,10 +4,11 @@ pub(crate) mod cas;
 pub(crate) mod delete_journal;
 pub(crate) mod lock;
 pub(crate) mod meta;
+pub(crate) mod move_links;
 pub(crate) mod paths;
 
 use crate::authz::ScopedLibrary;
-use crate::files::atomic::{atomic_write_str, sync_dir};
+use crate::files::atomic::atomic_write_str;
 use crate::files::lock::KbWriteLock;
 use crate::library::KbHandle;
 use crate::validate::state_rules::check_unique_while_open;
@@ -28,6 +29,9 @@ use crate::write::lock::{
 };
 use crate::write::meta::{
     append_patch_stale_records, reconcile_patch_split_meta, simulate_dry_run_epistemic,
+};
+use crate::write::move_links::{
+    apply_move_with_rewrites, plan_move_link_rewrites, render_move_dry_run_diff, MoveTargetCtx,
 };
 use crate::write::paths::{
     archive_stale_meta_ledger, ensure_contained_parent_dir, ensure_entry_file_name,
@@ -110,6 +114,7 @@ pub fn exec_create(
             diff: Some(diff),
             epistemic_state: EpistemicState::Unverified,
             warnings: Vec::new(),
+            link_rewrites: Vec::new(),
         });
     }
 
@@ -140,6 +145,7 @@ pub fn exec_create(
         diff: None,
         epistemic_state: ep.state,
         warnings: Vec::new(),
+        link_rewrites: Vec::new(),
     })
 }
 
@@ -307,6 +313,7 @@ fn finalize_patch_outcome(
             diff,
             epistemic_state: sim_ep,
             warnings: ctx.warnings.to_vec(),
+            link_rewrites: Vec::new(),
         });
     }
 
@@ -338,6 +345,7 @@ fn finalize_patch_outcome(
         diff: None,
         epistemic_state: ep.state,
         warnings: ctx.warnings.to_vec(),
+        link_rewrites: Vec::new(),
     })
 }
 
@@ -397,7 +405,7 @@ pub fn exec_move(
 ) -> Result<WriteOutcome, FesError> {
     let LockedEntryTarget {
         handle,
-        guard: _guard,
+        guard,
         clean_id,
         rel_path: old_rel,
     } = acquire_locked_entry_target(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
@@ -419,58 +427,71 @@ pub fn exec_move(
         ));
     }
     let normalized_dest = req.new_rel_path.replace('\\', "/");
+    let source_cas_hash = hashes.content_hash.clone();
+    let target = MoveTargetCtx {
+        handle,
+        old_id: &clean_id,
+        old_rel: &old_rel,
+        new_rel: &normalized_dest,
+        old_abs: &old_abs,
+        new_abs: &new_abs,
+        source_raw: &source_raw,
+        source_cas_hash: &source_cas_hash,
+    };
+    let plan = plan_move_link_rewrites(scoped, index, &target)?;
+    let after_hashes = if plan.moved_content_changed {
+        compute_entry_hashes(&plan.moved_content)
+    } else {
+        hashes
+    };
+    let changed_layers = if plan.moved_content_changed {
+        vec!["body".to_owned()]
+    } else {
+        Vec::new()
+    };
     if req.dry_run {
         let scope = scoped.read_scope();
         let ep = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
-        let diff = format!("--- a/{old_rel}\n+++ b/{normalized_dest}\n");
-        let changed = old_rel != normalized_dest;
+        let diff = render_move_dry_run_diff(&target, &plan);
+        let changed = old_rel != normalized_dest || !plan.link_records.is_empty();
         return Ok(WriteOutcome {
             library: scoped.library_name().to_owned(),
-            entry_ref: format!("{}:{clean_id}", handle.name()),
+            entry_ref: format!("{}:{}", handle.name(), plan.new_id),
             kb: handle.name().to_owned(),
-            id: clean_id,
+            id: plan.new_id,
             path: normalized_dest,
-            content_hash: hashes.content_hash,
-            frontmatter_hash: hashes.frontmatter_hash,
-            body_hash: hashes.body_hash,
-            changed_layers: Vec::new(),
+            content_hash: after_hashes.content_hash,
+            frontmatter_hash: after_hashes.frontmatter_hash,
+            body_hash: after_hashes.body_hash,
+            changed_layers,
             dry_run: true,
             changed,
             diff: Some(diff),
             epistemic_state: ep.state,
-            warnings: Vec::new(),
+            warnings: plan.warnings,
+            link_rewrites: plan.link_records,
         });
     }
-    ensure_contained_parent_dir(handle, &new_abs, "destination")?;
-    std::fs::rename(&old_abs, &new_abs)
-        .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
-    if let Some(new_parent) = new_abs.parent() {
-        sync_dir(new_parent)?;
-    }
-    if let Some(old_parent) = old_abs.parent() {
-        if Some(old_parent) != new_abs.parent() {
-            sync_dir(old_parent)?;
-        }
-    }
-    index.sync_kb(&handle.as_disk_source())?;
+    apply_move_with_rewrites(scoped, index, &target, guard, &plan)?;
     let scope = scoped.read_scope();
-    let ep = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?;
+    let ep = compute_epistemic_summary(index, handle.name(), &plan.new_id, &scope)?;
 
     Ok(WriteOutcome {
         library: scoped.library_name().to_owned(),
-        entry_ref: format!("{}:{clean_id}", handle.name()),
+        entry_ref: format!("{}:{}", handle.name(), plan.new_id),
         kb: handle.name().to_owned(),
-        id: clean_id,
+        id: plan.new_id,
         path: normalized_dest,
-        content_hash: hashes.content_hash,
-        frontmatter_hash: hashes.frontmatter_hash,
-        body_hash: hashes.body_hash,
-        changed_layers: Vec::new(),
+        content_hash: after_hashes.content_hash,
+        frontmatter_hash: after_hashes.frontmatter_hash,
+        body_hash: after_hashes.body_hash,
+        changed_layers,
         dry_run: false,
         changed: true,
         diff: None,
         epistemic_state: ep.state,
-        warnings: Vec::new(),
+        warnings: plan.warnings,
+        link_rewrites: plan.link_records,
     })
 }
 
@@ -516,6 +537,7 @@ pub fn exec_delete(
             diff: Some(render_unified_diff(&rel_path, &raw, "")),
             epistemic_state: ep_state,
             warnings: Vec::new(),
+            link_rewrites: Vec::new(),
         });
     }
     let has_surviving_duplicate = index
@@ -552,5 +574,6 @@ pub fn exec_delete(
         diff: None,
         epistemic_state: EpistemicState::Unverified,
         warnings: Vec::new(),
+        link_rewrites: Vec::new(),
     })
 }
