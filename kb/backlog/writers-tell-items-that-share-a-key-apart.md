@@ -30,6 +30,8 @@ The first two lose nothing.
 
 MCP `kb_meta_append` recorded a check of the second source as a check of the first. That is fixed in PR #88: `data.source_index` picks the item, and a request that picks none is refused.
 
+One case is left. Source A has an `id:`, source B has only the same `url`, and the request names that URL with a `source_index` that is not a whole number, such as `"0"`. The index is ignored and B is recorded. With the number `0` the request is refused. Refuse any `source_index` that is not a non-negative integer.
+
 ## Proposal
 
 Use `find_record_item` (`crates/fes2-model/src/meta/items.rs`) or its rule in each. Whether `fes migrate` should accept what Pyrite accepts is a decision: a test (`adr0055_interop_fixes.rs`) and a protected conformance vector pin the refusals today.
@@ -39,5 +41,5 @@ By the maintainer on 2026-12-29: `fes migrate` accepts an entry whose sources sh
 
 ## Acceptance Criteria
 
-- [x] `kb_meta_append` never records the hash of another item than the caller meant; when it cannot tell, it refuses and says how to choose.
+- [ ] `kb_meta_append` never records the hash of another item than the caller meant; when it cannot tell, it refuses and says how to choose.
 - [ ] `fes migrate` and `fes patch` either accept items that differ in content, or the refusal is confirmed and `docs/meta-format.md` gives the reason.
