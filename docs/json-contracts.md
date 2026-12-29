@@ -23,6 +23,7 @@ All structured surfaces serialize `FesError` with `SCREAMING_SNAKE_CASE` error c
 ```
 
 - Optional detail fields (`suggestion`, `did_you_mean`, `candidate_kbs`, `violations`) are omitted when empty/null.
+- When the file of the entry asked for exists but could not be read, `get`, `patch`, `move`, `delete` and every other lookup by id or path name the file and the reason in `message`, and list the file in `candidate_paths`. The file is the one whose `id:` line states the id or, if it has none, the one whose path gives it. The code is `UNSAFE_YAML_CONSTRUCT` for YAML that FeS2 refuses (anchors, merge keys, duplicate keys, a flow-style root) and `NOT_FOUND` for any other fault, such as a syntax error or text that is not UTF-8. A lookup with `from_index` does not look at the files. A file in a KB the caller may not read is not named.
 - `CONFLICT` from a stale `--expect-*` hash also carries the hashes to retry with: `current_hash`, `current_body_hash` and `current_frontmatter_hash`. Other conflicts, such as a Git ref race, carry none.
 - Batch `fes get <id> <id> ...` / `fes get -` writes the entries it resolved to stdout and, when any item was skipped, one error document to stderr: `error` is the first failure, and `skipped` lists every skipped item as `{ "id", "error" }`. The exit code is the first failure's.
 - `fes lint --summary` returns the rollup only: `findings` is empty, and `truncated: true` is set when findings were omitted. Add `--limit N` to include up to `N` findings.

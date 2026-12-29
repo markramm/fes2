@@ -186,7 +186,7 @@ fn execute_engine_command(mut cmd: Commands, verbose: bool, ctx: &TransportCtx<'
         Ok(outcome) => render_and_exit_outcome(outcome, ctx.format, view),
         Err(err) => {
             if let Some(reqs) = get_many_fallback {
-                if matches!(err.code, ErrorCode::Ambiguous | ErrorCode::NotFound) {
+                if cli::query_batch::is_skippable_get_error(&err) {
                     return cli::query_batch::execute_get_many_tolerant(
                         &reqs,
                         &principal,

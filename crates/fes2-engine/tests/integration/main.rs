@@ -143,6 +143,8 @@ mod supersedes_and_meta_list;
 mod topology_lint;
 #[path = "../unreadable_edge_cases.rs"]
 mod unreadable_edge_cases;
+#[path = "../unreadable_entry_lookup.rs"]
+mod unreadable_entry_lookup;
 #[path = "../unreadable_regressions.rs"]
 mod unreadable_regressions;
 #[path = "../unreadable_resilience.rs"]

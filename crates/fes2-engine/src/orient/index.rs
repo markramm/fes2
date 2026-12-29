@@ -154,7 +154,10 @@ pub(crate) fn single_arg_fallback_error(
     single_arg: &str,
     lookup_err: FesError,
 ) -> FesError {
-    if lookup_err.code != ErrorCode::NotFound || fes2_model::split_entry_ref(single_arg).0.is_some()
+    // A miss that names a file is an entry that could not be read, not a mistyped profile.
+    if lookup_err.code != ErrorCode::NotFound
+        || !lookup_err.candidate_paths().is_empty()
+        || fes2_model::split_entry_ref(single_arg).0.is_some()
     {
         return lookup_err;
     }

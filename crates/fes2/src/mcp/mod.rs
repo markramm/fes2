@@ -12,6 +12,7 @@ pub mod tools;
 pub(crate) mod write_schemas;
 pub(crate) mod write_tools;
 
+use crate::cli::query_batch::is_skippable_get_error;
 use crate::daemon::{event_for_request, DaemonEvent};
 use crate::mcp::errors::sanitize_mcp_error;
 use crate::mcp::schemas::{
@@ -240,9 +241,9 @@ struct SkippedGet {
     error: FesError,
 }
 
-/// Re-reads a failed batch `kb_get` item by item so one missing or ambiguous ID does not discard
-/// the entries that do resolve (parity with CLI batch `get`). Any other failure, a non-batch
-/// request, or a batch where nothing resolves keeps the original error.
+/// Re-reads a failed batch `kb_get` item by item so one missing, ambiguous or unreadable ID does
+/// not discard the entries that do resolve (parity with CLI batch `get`). Any other failure, a
+/// non-batch request, or a batch where nothing resolves keeps the original error.
 fn retry_batch_get_per_item<F>(
     req: Request,
     first_err: FesError,
@@ -251,12 +252,10 @@ fn retry_batch_get_per_item<F>(
 where
     F: FnMut(Request) -> Result<Outcome, FesError>,
 {
-    let is_lookup_miss =
-        |e: &FesError| matches!(e.code, ErrorCode::NotFound | ErrorCode::Ambiguous);
     let Request::GetMany(items) = req else {
         return Err(first_err);
     };
-    if !is_lookup_miss(&first_err) {
+    if !is_skippable_get_error(&first_err) {
         return Err(first_err);
     }
     let (mut found, mut entries, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
@@ -267,7 +266,7 @@ where
                 found.push(item);
             }
             Ok(_) => return Err(first_err),
-            Err(err) if is_lookup_miss(&err) => skipped.push(SkippedGet {
+            Err(err) if is_skippable_get_error(&err) => skipped.push(SkippedGet {
                 id: item.id,
                 error: sanitize_mcp_error(err),
             }),

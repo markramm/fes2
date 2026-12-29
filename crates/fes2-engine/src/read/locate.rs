@@ -6,6 +6,7 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::read::not_found::{entry_not_found_in_library, with_letter_case_hint};
+use crate::read::skipped::unreadable_entry_error;
 use fes2_index::SqliteIndex;
 use fes2_model::{Capability, EntryKey, ErrorCode, FesError};
 use std::collections::BTreeSet;
@@ -41,6 +42,7 @@ fn ambiguous_id_error(kb: &str, id: &str, paths: &[String]) -> FesError {
 
 /// Resolves `id`, `<kb>:<id>`, `<rel_path>.md`, or `<kb>:<rel_path>.md` inside authorized scope.
 /// Refuses duplicated IDs inside a KB with `ErrorCode::Ambiguous` listing all candidate paths.
+/// When a file that may hold the entry could not be read, the error names the file and why.
 pub(crate) fn locate_entry<'a>(
     scoped: &ScopedLibrary<'a>,
     index: &SqliteIndex,
@@ -72,6 +74,10 @@ pub(crate) fn locate_entry<'a>(
         let paths = index.entry_rel_paths_for_id(handle.name(), id_or_path)?;
         return match paths.as_slice() {
             [] => {
+                let wanted = normalize_rel_path_ref(id_or_path);
+                if let Some(err) = unreadable_entry_error(index, [handle], &wanted)? {
+                    return Err(err);
+                }
                 let err = FesError::new(
                     ErrorCode::NotFound,
                     format!("entry '{id_or_path}' not found in KB '{}'", handle.name()),
@@ -113,6 +119,11 @@ pub(crate) fn locate_entry<'a>(
                 }
             }
             let handles = scoped.authorized_handles(Capability::Read);
+            let missed = handles.iter().copied();
+            let wanted = normalize_rel_path_ref(id_or_path);
+            if let Some(err) = unreadable_entry_error(index, missed, &wanted)? {
+                return Err(err);
+            }
             let kbs = handles.iter().map(|h| h.name());
             let err = entry_not_found_in_library(scoped, id_or_path);
             Err(with_letter_case_hint(err, index, kbs, id_or_path))
