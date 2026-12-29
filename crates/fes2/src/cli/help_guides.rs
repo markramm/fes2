@@ -157,23 +157,26 @@ const GUIDE_JSON_SHAPES: &str = "\
 TOPIC: json-shapes — JSON Envelope Field Names Across Read Commands
 ===================================================================
 
-Every command returns a stable JSON object under `--json` (no fields are renamed across versions).
-Use this table when scripting with `jq` or Python so scripts read the exact keys:
+Read this before scripting with `jq` or Python: collection and item keys differ by command.
+Keys marked `?` appear only when they have a value.
 
   COMMAND                          TOP-LEVEL COLLECTION    ITEM / ENTRY KEYS
   -------------------------------  ----------------------  ----------------------------------------------------
   fes query --json                 hits: [...]             entry_ref, kb, id, title, entry_type, path,
-  fes timeline --json              hits: [...]             content_hash, epistemic_state, score, snippet,
-                                                           fields (ONLY with `--include-fields` or `--fields`)
+                                                           content_hash, epistemic_state, score?, snippet?,
+                                                           summary?, fields? (only with `--include-fields`/`--fields`)
+  fes timeline --json              hits: [...]             entry_ref, kb, id, title, entry_type, path,
+                                                           content_hash, epistemic_state, fields? (only `date`
+                                                           by default; all with `--include-fields`)
   fes queue ready --json           items: [...]            entry_ref, kb, id, title, entry_type,
   fes queue review-queue --json    items: [...]            disk_status, effective_status, priority, rank,
-  fes queue oldest --json          items: [...]            blocked_by, lease, epistemic_state, content_hash
+  fes queue oldest --json          items: [...]            blocked_by?, lease?, epistemic_state, content_hash
   fes queue retest-due --json      items: [...]
   fes queue asks --json            items: [...]
   fes queue board --json           lanes: {<lane>: [...]}  lane_order: [...], lane_totals: {<lane>: <n>},
                                                            active_leases: [...]
   fes orient <profile> [<id>]      focal_entry: {...}      sections: {<name>: [...]} (dict keyed by section
-                                                           name, NOT an array), left_out: [...]
+                                                           name, NOT an array), left_out?: [...]
   fes neighbors <id> --json        edges: [...]            Flat array; each edge has `direction` (\"outgoing\"
                                                            or \"incoming\"), relation, kb, id, title
   fes get <id> --json              (single object)         entry_ref, kb, id, title, entry_type, path,
@@ -183,7 +186,8 @@ Use this table when scripting with `jq` or Python so scripts read the exact keys
 COMMON GOTCHAS:
   - Type key is `entry_type` (never `type`) on query/timeline/queue/get objects.
   - Queue items carry `disk_status` and `effective_status` (never `status`).
-  - Query and timeline hits omit `fields` by default; pass `--include-fields` or `--fields a,b`.
+  - Query hits omit `fields` by default; timeline hits carry only the field named `date`, if any.
+    Pass `--include-fields` for all fields, or `--fields a,b` for exactly those.
   - `orient` `sections` is a JSON object/dict keyed by section name, not a list.";
 
 const GUIDE_EPISTEMICS: &str = "\

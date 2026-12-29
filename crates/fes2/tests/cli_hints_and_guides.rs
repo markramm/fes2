@@ -75,7 +75,7 @@ types:
     )?;
     std::fs::write(
         kb.join("snap.md"),
-        "---\nid: snap-1\ntitle: Snapshot\ntype: snapshot\ntaken_on: 2026-01-01\n---\nPoint.\n",
+        "---\nid: snap-1\ntitle: Snapshot\ntype: snapshot\ntaken_on: 2026-01-01\ndate: 2026-01-01\n---\nPoint.\n",
     )?;
 
     let (code, val, err) = Fes::at(&kb, &cache)
@@ -98,6 +98,25 @@ types:
         "start-only interval stays open-ended (matches 2051) while point does not: {val}"
     );
     assert_eq!(hits[0]["fields"]["start_date"], "2026-01-01");
+
+    // `fes guide json-shapes`: query omits `fields` by default, timeline keeps only `date`.
+    let (qc, query, qerr) = Fes::at(&kb, &cache)
+        .env("FES2_NO_DAEMON", "1")
+        .args(["query", "--type", "snapshot", "--format", "json"])
+        .json();
+    assert_eq!(qc, 0, "stderr={qerr}");
+    assert_eq!(query["hits"][0]["id"], "snap-1");
+    assert!(query["hits"][0].get("fields").is_none(), "{query}");
+    let (tc, timeline, terr) = Fes::at(&kb, &cache)
+        .env("FES2_NO_DAEMON", "1")
+        .args(["timeline", "2026", "--type", "snapshot", "--format", "json"])
+        .json();
+    assert_eq!(tc, 0, "stderr={terr}");
+    assert_eq!(
+        timeline["hits"][0]["fields"],
+        serde_json::json!({"date": "2026-01-01"}),
+        "{timeline}"
+    );
     Ok(())
 }
 
