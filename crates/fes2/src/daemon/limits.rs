@@ -4,7 +4,9 @@
 
 use crate::daemon::events::DaemonEvent;
 use crate::daemon::http::cors::append_cors_headers;
-use crate::daemon::replay::{ReplayPlan, SseReplayBuffer, DEFAULT_SSE_REPLAY_CAPACITY};
+use crate::daemon::replay::{
+    ReplayPlan, RingReplaySnapshot, SseReplayBuffer, DEFAULT_SSE_REPLAY_CAPACITY,
+};
 use crate::daemon::SseEvent;
 use fes2_engine::Authorizer;
 use fes2_model::{Capability, Principal};
@@ -60,8 +62,15 @@ impl Drop for SsePermit {
 
 pub(crate) struct SseSubscription {
     pub(crate) replay: ReplayPlan,
+    pub(crate) initial_seq: u64,
     pub(crate) rx: mpsc::Receiver<SseEvent>,
     pub(crate) _permit: SsePermit,
+}
+
+pub(crate) struct PendingSubscription {
+    pub(crate) ring: Option<RingReplaySnapshot>,
+    pub(crate) rx: mpsc::Receiver<SseEvent>,
+    pub(crate) permit: SsePermit,
 }
 
 pub(crate) struct DaemonConcurrency {
@@ -139,13 +148,16 @@ impl DaemonConcurrency {
         }
     }
 
-    pub(crate) fn try_subscribe_with_replay(
+    /// Atomically registers a subscriber on the live hub and captures an in-memory replay
+    /// snapshot so any events broadcast after registration are buffered in `rx` while the caller
+    /// consults the SQLite change log without holding the hub lock.
+    pub(crate) fn try_register_subscriber(
         &self,
         authorizer: &dyn Authorizer,
         principal: Principal,
         kb_filter: Option<String>,
         since_seq: Option<u64>,
-    ) -> Option<SseSubscription> {
+    ) -> Option<PendingSubscription> {
         if !try_increment_bounded(&self.active_sse, &self.max_sse_subscribers) {
             return None;
         }
@@ -156,30 +168,23 @@ impl DaemonConcurrency {
             hub: Arc::clone(&self.hub),
         };
         let (tx, rx) = mpsc::channel();
-        let replay = if let Ok(mut guard) = self.hub.lock() {
-            let plan = match since_seq {
-                Some(seq) => {
-                    guard
-                        .replay
-                        .plan_replay(seq, authorizer, &principal, kb_filter.as_deref())
-                }
-                None => ReplayPlan::UpToDate,
-            };
+        let ring = if let Ok(mut guard) = self.hub.lock() {
+            let snap = since_seq.map(|seq| {
+                guard
+                    .replay
+                    .snapshot_replay(seq, authorizer, &principal, kb_filter.as_deref())
+            });
             guard.subscribers.push(SseSubscriber {
                 id: sub_id,
                 principal,
                 kb_filter,
                 tx,
             });
-            plan
+            snap
         } else {
-            ReplayPlan::UpToDate
+            None
         };
-        Some(SseSubscription {
-            replay,
-            rx,
-            _permit: permit,
-        })
+        Some(PendingSubscription { ring, rx, permit })
     }
 
     pub(crate) fn broadcast(&self, authorizer: &dyn Authorizer, event: DaemonEvent) {
@@ -278,7 +283,7 @@ mod tests {
         let conc = DaemonConcurrency::new();
         conc.set_limits(3, 5);
         let sub =
-            conc.try_subscribe_with_replay(&AllowAllAuthorizer, Principal::local("t"), None, None);
+            conc.try_register_subscriber(&AllowAllAuthorizer, Principal::local("t"), None, None);
         assert!(sub.is_some());
         assert_eq!(conc.active_sse_subscribers(), 1);
         assert_eq!(conc.registered_sse_subscribers(), 1);
@@ -291,12 +296,12 @@ mod tests {
     fn broadcast_fails_closed_on_empty_required_kbs_and_requires_all_kbs() {
         let conc = DaemonConcurrency::new();
         let Some(sub_reader) =
-            conc.try_subscribe_with_replay(&PublicOnlyAuth, Principal::token("reader"), None, None)
+            conc.try_register_subscriber(&PublicOnlyAuth, Principal::token("reader"), None, None)
         else {
             return;
         };
         let Some(sub_admin) =
-            conc.try_subscribe_with_replay(&PublicOnlyAuth, Principal::token("admin"), None, None)
+            conc.try_register_subscriber(&PublicOnlyAuth, Principal::token("admin"), None, None)
         else {
             return;
         };

@@ -45,9 +45,10 @@ mod write;
 
 pub use crate::init::ensure_kb_gitignore_entries;
 pub use authz::{AllowAllAuthorizer, Authorizer, ScopedLibrary};
-pub use changes::change_op;
+pub use changes::{change_op, request_touches_leases};
 pub use complete::{complete_candidates, CompleteCandidate, CompleteKind, CompleteQuery};
 pub use edit::EditableEntryInfo;
+pub use fes2_index::ReplayLogPage;
 pub use lease_scope::{dir_has_git_remote, lease_last_activity};
 pub use library::archives::{
     resolve_configured_archive_hash, verify_configured_archive_blob, BlobVerification,
@@ -371,6 +372,7 @@ impl Engine {
                 semantic: &sem,
             },
         )
+        .map(|(outcome, _)| outcome)
     }
 }
 
@@ -532,27 +534,8 @@ impl EngineSession {
         principal: &Principal,
         request: Request,
     ) -> Result<Outcome, FesError> {
-        fes2_model::param_bounds::validate_request_params(&request)?;
-        let scoped = ScopedLibrary::new(&self.ctx, principal, self.authorizer.as_ref());
-        let sem = build_semantic_ctx(
-            #[cfg(feature = "semantic")]
-            self.embedder.as_deref(),
-            #[cfg(feature = "semantic")]
-            self.reranker.as_deref(),
-        );
-        changes::record::dispatch_recording_changes(
-            &self.ctx,
-            &scoped,
-            &mut self.index,
-            request,
-            &SyncDispatchMeta {
-                files_indexed: 0,
-                files_removed: 0,
-                warnings: Vec::new(),
-                already_synced: false,
-                semantic: &sem,
-            },
-        )
+        self.execute_as_with_seq(principal, request)
+            .map(|(outcome, _)| outcome)
     }
 
     fn publish_ctx_snapshot(&self) {

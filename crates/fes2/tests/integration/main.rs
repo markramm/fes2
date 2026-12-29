@@ -20,6 +20,8 @@ mod assets_and_vibecheck;
 mod authz_seam_integration;
 #[path = "../cache_gc.rs"]
 mod cache_gc;
+#[path = "../change_feed_live_seq.rs"]
+mod change_feed_live_seq;
 #[path = "../change_feed_surfaces.rs"]
 mod change_feed_surfaces;
 #[path = "../cli_edge_cases.rs"]

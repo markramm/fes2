@@ -4,17 +4,50 @@
 mod git;
 pub(crate) mod record;
 
-pub use record::change_op;
+pub use record::{change_op, request_touches_leases};
 
 use crate::library::KbHandle;
-use crate::ScopedLibrary;
-use fes2_index::SqliteIndex;
+use crate::{EngineReadSession, ScopedLibrary};
+use fes2_index::{ReplayLogPage, SqliteIndex};
 use fes2_model::param_bounds::{parse_iso_date_or_rfc3339_utc, parse_relative_duration_secs};
 use fes2_model::{
     Capability, ChangeRecord, ChangedEntry, ChangesOutcome, ChangesRequest, ErrorCode, FesError,
-    Outcome,
+    Outcome, Principal,
 };
 use std::collections::BTreeMap;
+
+impl EngineReadSession {
+    /// Returns the change log's cache epoch identifier from a read-only pooled connection.
+    pub fn change_log_epoch(&self) -> Result<String, FesError> {
+        self.read_pool.with_reader(SqliteIndex::change_log_epoch)
+    }
+
+    /// Reads change-log rows after `after_seq` strictly scoped to KBs `principal` may read
+    /// (and narrowed to `kb_filter` when given), for event-stream replay.
+    pub fn replay_changes_after(
+        &self,
+        principal: &Principal,
+        kb_filter: Option<&str>,
+        after_seq: u64,
+        limit: usize,
+    ) -> Result<ReplayLogPage, FesError> {
+        let ctx = std::sync::Arc::clone(
+            &self
+                .shared_ctx
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
+        let kbs: Vec<String> = scoped
+            .authorized_handles(Capability::Read)
+            .into_iter()
+            .map(|h| h.name().to_owned())
+            .filter(|name| kb_filter.is_none_or(|f| name == f))
+            .collect();
+        self.read_pool
+            .with_reader(|index| index.replay_changes_after(after_seq, &kbs, limit))
+    }
+}
 
 pub(crate) fn exec_changes(
     scoped: &ScopedLibrary<'_>,

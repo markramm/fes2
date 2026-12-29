@@ -5,11 +5,9 @@
 //! `.git/` and any path that passes through a symlink are ignored.
 
 use crate::daemon::events::DaemonEvent;
-use crate::daemon::watch_leases::{
-    diff_and_broadcast_leases, is_leases_db_event, snapshot_active_leases,
-};
+use crate::daemon::watch_leases::{diff_and_broadcast_leases, is_leases_db_event};
 use crate::daemon::DaemonState;
-use fes2_engine::KbSyncCounts;
+use fes2_engine::{EngineSession, KbSyncCounts};
 use notify::event::{CreateKind, ModifyKind};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::json;
@@ -135,7 +133,6 @@ pub(crate) fn run_watch_loop(
     };
     let fallback_interval = Duration::from_millis(effective_fallback_ms);
     let mut pending = WatchPending::default();
-    let mut lease_snapshot = snapshot_active_leases(&state);
     let mut next_fallback = Instant::now() + fallback_interval;
     let mut channel_open = true;
 
@@ -190,13 +187,13 @@ pub(crate) fn run_watch_loop(
                 sync_and_broadcast_kbs(&state, Some(&kbs));
             }
             if check_leases {
-                diff_and_broadcast_leases(&state, &mut lease_snapshot);
+                diff_and_broadcast_leases(&state);
             }
         } else if now >= next_fallback {
             next_fallback = now + fallback_interval;
             pending.clear();
             sync_and_broadcast_kbs(&state, None);
-            diff_and_broadcast_leases(&state, &mut lease_snapshot);
+            diff_and_broadcast_leases(&state);
         }
     }
 
@@ -418,25 +415,24 @@ pub(crate) fn build_fs_synced_payload(mut delta: fes2_engine::KbSyncCounts) -> s
 }
 
 fn sync_and_broadcast_kbs(state: &DaemonState, target_kbs: Option<&[String]>) {
-    let per_kb = {
-        let Ok(mut sess) = state.session.lock() else {
-            return;
-        };
-        match target_kbs {
-            Some(kbs) => sess.sync_kbs_per_kb(kbs).ok(),
-            None => sess.sync_all_per_kb().ok(),
-        }
+    let Ok(mut sess) = state.session.lock() else {
+        return;
+    };
+    let per_kb = match target_kbs {
+        Some(kbs) => sess.sync_kbs_per_kb(kbs).ok(),
+        None => sess.sync_all_per_kb().ok(),
     };
     if let Some(changes) = per_kb {
-        broadcast_external_changes(state, changes);
+        broadcast_external_changes_locked(state, &sess, changes);
     }
 }
 
-/// Broadcasts one `fs.synced` event, with actor [`EXTERNAL_ACTOR`], for each KB in which a sync
-/// found changes on disk. A sync finds only changes no request to this daemon made: the watcher's
-/// own, and the one each write runs first, which may beat the watcher to an outside edit.
-pub(crate) fn broadcast_external_changes(
+/// Broadcasts one `fs.synced` event, with actor [`EXTERNAL_ACTOR`] and its change-log `seq`, for
+/// each KB in which a sync found changes on disk. Must be called under `state.session` lock so
+/// events enter the stream in commit `seq` order.
+pub(crate) fn broadcast_external_changes_locked(
     state: &DaemonState,
+    session: &EngineSession,
     changes: impl IntoIterator<Item = KbSyncCounts>,
 ) {
     for delta in changes {
@@ -447,10 +443,18 @@ pub(crate) fn broadcast_external_changes(
             || !delta.changed_paths.is_empty()
         {
             let kb = delta.kb.clone();
+            let seq = delta.last_change_seq.or_else(|| {
+                session
+                    .record_change(&kb, None, None, "fs.synced", EXTERNAL_ACTOR)
+                    .ok()
+                    .flatten()
+            });
             let payload = build_fs_synced_payload(delta);
-            state.broadcast(
-                DaemonEvent::for_kb("fs.synced", kb, payload).with_actor(EXTERNAL_ACTOR),
-            );
+            let mut ev = DaemonEvent::for_kb("fs.synced", kb, payload).with_actor(EXTERNAL_ACTOR);
+            if let Some(s) = seq {
+                ev = ev.with_seq(s);
+            }
+            state.broadcast(ev);
         }
     }
 }
@@ -473,6 +477,7 @@ mod tests {
             changed_ids: vec!["a".into()],
             removed_ids: Vec::new(),
             changed_paths: vec!["a.md".into()],
+            last_change_seq: None,
         });
         assert!(small.get("truncated").is_none());
 
@@ -486,6 +491,7 @@ mod tests {
             changed_ids: big_ids,
             removed_ids: Vec::new(),
             changed_paths: vec!["kb.yaml".into()],
+            last_change_seq: None,
         });
         assert_eq!(capped["truncated"], true);
         assert_eq!(

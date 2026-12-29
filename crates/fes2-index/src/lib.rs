@@ -31,7 +31,7 @@ pub mod sync;
 pub mod vector;
 
 pub use cache_inspect::inspect_cache_db_kb_roots;
-pub use changes::{ChangePage, NewChange};
+pub use changes::{ChangePage, NewChange, ReplayLogPage};
 pub use durable_claim_store::IndexedDurableClaim;
 pub use epistemic::compute_epistemic_summary;
 pub use epistemic::sql::{

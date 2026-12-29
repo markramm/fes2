@@ -116,14 +116,28 @@ pub(crate) fn handle_asset_post(
         "bytes": req.body.len(),
         "sha256": sha256_ref,
     });
-    state.broadcast(
-        DaemonEvent::for_kb(
+    if let Ok(session) = state.session.lock() {
+        let seq = session
+            .record_change(
+                &target.kb,
+                None,
+                Some(&rel_norm),
+                "asset.uploaded",
+                &principal.actor,
+            )
+            .ok()
+            .flatten();
+        let mut ev = DaemonEvent::for_kb(
             "asset.uploaded",
             target.kb,
             json!({ "path": rel_norm, "bytes": req.body.len(), "sha256": sha256_ref }),
         )
-        .with_actor(principal.actor.clone()),
-    );
+        .with_actor(principal.actor.clone());
+        if let Some(s) = seq {
+            ev = ev.with_seq(s);
+        }
+        state.broadcast(ev);
+    }
     write_json_response(stream, 201, "Created", &payload, None, origin);
 }
 
