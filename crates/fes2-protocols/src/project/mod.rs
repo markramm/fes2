@@ -19,9 +19,9 @@ use crate::project::fields::{
 use crate::project::normalize::{normalize_address, parse_temporal_bounds};
 use crate::project::verification::{eval_verification_state, retires_superseded_record};
 use fes2_model::{
-    split_entry_ref, EpistemicPolicySpec, IdentifiableBinding, LocatableBinding, MetaKind,
-    MetaRecord, QuantifiableBinding, QuantitySlotBinding, SynthesizingBinding, TemporalBinding,
-    TypeSpec,
+    records_retired_by_inline, split_entry_ref, EpistemicPolicySpec, IdentifiableBinding,
+    LocatableBinding, MetaKind, MetaRecord, QuantifiableBinding, QuantitySlotBinding,
+    SynthesizingBinding, TemporalBinding, TypeSpec,
 };
 use fes2_patch::{collapse_ascii_whitespace, ParsedEntry};
 use serde_json::Value as JsonValue;
@@ -532,7 +532,8 @@ fn project_verifications(
         .filter(|r| retires_superseded_record(r, eval_ctx.policy, eval_ctx.known_kbs))
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
-    for rec in records {
+    let inlined = records_retired_by_inline(records);
+    for (idx, rec) in records.iter().enumerate() {
         if rec.kind != MetaKind::Verification {
             continue;
         }
@@ -544,8 +545,8 @@ fn project_verifications(
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         };
-        let state =
-            eval_verification_state(parsed, rec, &superseded_ids, eval_ctx.superseded_layers);
+        let is_retired = superseded_ids.contains(rec.id.as_str()) || inlined.contains_key(&idx);
+        let state = eval_verification_state(parsed, rec, is_retired, eval_ctx.superseded_layers);
         out.push(VerificationRow {
             kb: kb.to_owned(),
             id: id.to_owned(),

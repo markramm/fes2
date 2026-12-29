@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: medium
 rank: 6
-status: accepted
+status: review
 ---
 
 # Lint, meta list and the epistemic state must honour inlined markers

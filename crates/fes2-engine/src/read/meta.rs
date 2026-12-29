@@ -4,8 +4,8 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use fes2_model::{
-    rebuild_kb_meta, rebuild_meta_fields, Capability, EntryHit, EntryId, EntryProjection, FesError,
-    MetaRecordWithStatus, SkippedMetaLine,
+    rebuild_kb_meta, rebuild_meta_fields, records_retired_by_inline, Capability, EntryHit, EntryId,
+    EntryProjection, FesError, MetaRecordWithStatus, SkippedMetaLine,
 };
 use fes2_patch::{
     compute_stale_anchor_diff, evaluate_verification_with_superseded_layers, parse_entry_lenient,
@@ -240,6 +240,11 @@ pub(crate) fn read_meta_with_status_and_warnings(
                 .entry(prev_id)
                 .or_insert_with(|| rec.id.clone());
         }
+    }
+    for (idx, marker_id) in records_retired_by_inline(&recs) {
+        superseded_by
+            .entry(recs[idx].id.clone())
+            .or_insert_with(|| marker_id.to_owned());
     }
     let superseded_layers = crate::artifact::store::load_kb_superseded_layers(handle)?;
     let records_with_status = recs

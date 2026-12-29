@@ -6,8 +6,8 @@ pub(crate) mod sql;
 
 use crate::schema::sql::SqliteIndex;
 use fes2_model::{
-    CompromisedDep, EntryKey, EpistemicPolicySpec, EpistemicState, EpistemicSummary, ErrorCode,
-    FesError, MetaRecord, ReadScope,
+    records_retired_by_inline, CompromisedDep, EntryKey, EpistemicPolicySpec, EpistemicState,
+    EpistemicSummary, ErrorCode, FesError, MetaRecord, ReadScope,
 };
 use fes2_patch::collapse_ascii_whitespace;
 use rusqlite::params;
@@ -55,7 +55,8 @@ pub fn active_verification_indices(
     active_verification_indices_with_kbs(records, policy, None)
 }
 
-/// Library-aware variant of `active_verification_indices`.
+/// Library-aware variant of `active_verification_indices`. A record that an `inlined` marker names
+/// is not active, and neither is an older one that it replaced.
 pub fn active_verification_indices_with_kbs(
     records: &[MetaRecord],
     policy: &EpistemicPolicySpec,
@@ -83,6 +84,8 @@ pub fn active_verification_indices_with_kbs(
         latest_by_anchor.insert(verification_anchor_key(rec), idx);
     }
     active.extend(latest_by_anchor.into_values());
+    let inlined = records_retired_by_inline(records);
+    active.retain(|idx| !inlined.contains_key(idx));
     active
 }
 

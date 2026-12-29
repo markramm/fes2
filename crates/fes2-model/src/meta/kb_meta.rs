@@ -68,10 +68,11 @@ pub fn is_inlined_marker(rec: &MetaRecord) -> bool {
     rec.kind == MetaKind::WorkLog && rec.verdict.as_deref() == Some("inlined")
 }
 
-/// Returns indices in `active` retired by a later `inlined` marker's `data.inlined` plain string IDs.
-/// Non-string entries in `data.inlined` are ignored per ADR-0055 §3.2.
-fn collect_inlined_record_indices(active: &[MetaRecord]) -> BTreeSet<usize> {
-    let mut retired = BTreeSet::new();
+/// Returns the index in `active` of each record that a later `inlined` marker names in
+/// `data.inlined`, with that marker's id. Such a record is history and never stale. Entries of
+/// `data.inlined` that are not strings are ignored. See ADR-0055 §3.2.
+pub fn records_retired_by_inline(active: &[MetaRecord]) -> BTreeMap<usize, &str> {
+    let mut retired = BTreeMap::new();
     for (marker_idx, rec) in active.iter().enumerate() {
         if !is_inlined_marker(rec) {
             continue;
@@ -85,7 +86,7 @@ fn collect_inlined_record_indices(active: &[MetaRecord]) -> BTreeSet<usize> {
         }
         for (prev_idx, prev) in active[..marker_idx].iter().enumerate() {
             if plain_ids.contains(prev.id.as_str()) {
-                retired.insert(prev_idx);
+                retired.entry(prev_idx).or_insert(rec.id.as_str());
             }
         }
     }
@@ -101,14 +102,14 @@ pub fn live_meta_records(records: &[MetaRecord]) -> Vec<&MetaRecord> {
         .iter()
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
-    let inlined = collect_inlined_record_indices(active);
+    let inlined = records_retired_by_inline(active);
     active
         .iter()
         .enumerate()
         .filter(|(idx, r)| {
             !is_internal_meta_record(r)
                 && !is_inlined_marker(r)
-                && !inlined.contains(idx)
+                && !inlined.contains_key(idx)
                 && !superseded.contains(r.id.as_str())
         })
         .map(|(_, r)| r)
@@ -227,14 +228,14 @@ pub fn rebuild_kb_meta(
         .iter()
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
-    let inlined_indices = collect_inlined_record_indices(active);
+    let inlined = records_retired_by_inline(active);
 
     for (idx, rec) in active.iter().enumerate() {
         if is_internal_meta_record(rec) {
             continue;
         }
         if is_inlined_marker(rec)
-            || inlined_indices.contains(&idx)
+            || inlined.contains_key(&idx)
             || superseded.contains(rec.id.as_str())
         {
             push_unique(&mut acc.out.history, rec.id.clone());

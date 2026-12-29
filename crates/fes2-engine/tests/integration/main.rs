@@ -47,6 +47,8 @@ mod ignore_regressions;
 mod init_template_role_profiles;
 #[path = "../init_templates_and_editorial_queue.rs"]
 mod init_templates_and_editorial_queue;
+#[path = "../inlined_records_are_never_stale.rs"]
+mod inlined_records_are_never_stale;
 #[path = "../jcs_and_nested_objects.rs"]
 mod jcs_and_nested_objects;
 #[path = "../layered_artifacts.rs"]
