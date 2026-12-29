@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: medium
 rank: 2
-status: accepted
+status: review
 ---
 
 # Read a mapping sub-key record the same way in kb_meta and --with-meta-fields

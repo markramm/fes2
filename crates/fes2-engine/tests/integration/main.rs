@@ -55,6 +55,8 @@ mod layered_artifacts;
 mod lossless_migrate_oracle;
 #[path = "../lossless_migrate_regressions.rs"]
 mod lossless_migrate_regressions;
+#[path = "../mapping_record_shapes.rs"]
+mod mapping_record_shapes;
 #[path = "../meta_inline_block_yaml.rs"]
 mod meta_inline_block_yaml;
 #[path = "../meta_inline_markers.rs"]

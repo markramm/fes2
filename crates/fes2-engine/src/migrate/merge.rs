@@ -1,7 +1,10 @@
 //! Merges the records a migration makes into a ledger that already holds some.
 
 use crate::meta::inline_ledger::{is_restatement, restate_changed_mappings, source_key, Change};
-use fes2_model::{extract_record_item_key, is_inlined_marker, live_meta_records, MetaRecord};
+use fes2_model::{
+    extract_record_item_key, is_inlined_marker, live_meta_records, mapping_record_data,
+    MappingRecord, MetaRecord,
+};
 use fes2_patch::parse_entry_lenient;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,14 +141,16 @@ pub(crate) fn add_moved_records(
     let live = live_ids(existing);
     let mut last_in_slot: BTreeMap<Slot, usize> = BTreeMap::new();
     for (pos, rec) in existing.iter().enumerate() {
-        if let (true, Some(slot)) = (live.contains(&rec.id), slot(rec)) {
-            last_in_slot.insert(slot, pos);
+        if live.contains(&rec.id) {
+            last_in_slot.extend(slots(rec).into_iter().map(|slot| (slot, pos)));
         }
     }
     let mut reusable: Vec<usize> = (0..existing.len())
         .filter(|&pos| {
             live.contains(&existing[pos].id)
-                && slot(&existing[pos]).is_none_or(|s| last_in_slot.get(&s) == Some(&pos))
+                && slots(&existing[pos])
+                    .iter()
+                    .all(|s| last_in_slot.get(s) == Some(&pos))
         })
         .collect();
     let mut ids: BTreeSet<String> = existing.iter().map(|r| r.id.clone()).collect();
@@ -176,15 +181,24 @@ pub(crate) fn add_moved_records(
 /// The value a record gives, for records where a later one replaces an earlier one.
 type Slot = (String, Option<String>, Option<String>);
 
-fn slot(rec: &MetaRecord) -> Option<Slot> {
-    let key = source_key(rec)?.to_owned();
-    let text = |name: &str| rec.data.get(name).and_then(Value::as_str);
-    if rec.value_hash.is_some() {
-        let root = key.split_once('.').map_or(key.as_str(), |(f, _)| f);
-        let item = extract_record_item_key(root, rec);
-        return Some((key, item, text("subkey").map(str::to_owned)));
+fn slots(rec: &MetaRecord) -> Vec<Slot> {
+    if let Some(record) = MappingRecord::parse(rec) {
+        let field = record.field.to_owned();
+        if let Some(item) = extract_record_item_key(record.field, rec) {
+            return vec![(field, Some(item), None)];
+        }
+        return record
+            .subkeys()
+            .into_iter()
+            .map(|sub| (field.clone(), None, Some(sub.to_owned())))
+            .collect();
     }
-    (text("shape") == Some("value")).then_some((key, None, None))
+    let whole = rec.data.get("shape").and_then(Value::as_str) == Some("value");
+    source_key(rec)
+        .filter(|_| whole)
+        .map(|key| (key.to_owned(), None, None))
+        .into_iter()
+        .collect()
 }
 
 fn live_ids(records: &[MetaRecord]) -> BTreeSet<String> {
@@ -210,7 +224,19 @@ fn is_same_move(a: &MetaRecord, b: &MetaRecord) -> bool {
         value_hash: None,
         anchored_excerpt: None,
         anchored_excerpt_truncated: false,
+        data: data_in_shared_shape(r),
         ..r.clone()
     };
     a.author == "fes-migrate" && content(a) == content(b)
+}
+
+/// The `data` this release writes for the same value, so a record of an earlier one still matches.
+fn data_in_shared_shape(rec: &MetaRecord) -> BTreeMap<String, Value> {
+    MappingRecord::parse(rec)
+        .and_then(|m| {
+            let sub = m.dotted_subkey?;
+            let value = rec.data.get("value")?.clone();
+            Some(mapping_record_data(m.field, sub, value))
+        })
+        .unwrap_or_else(|| rec.data.clone())
 }

@@ -11,8 +11,8 @@ use crate::migrate::records::{
 use chrono::{DateTime, Utc};
 use fes2_model::{
     compute_field_value_hash, compute_item_value_hash, extract_item_id, extract_list_item_key,
-    extract_source_ref, get_nested_key, remove_nested_key, EntryId, ErrorCode, FesError,
-    MetaFieldDecl, MetaKind, MetaRecord, PatchOp,
+    extract_source_ref, get_nested_key, mapping_record_data, remove_nested_key, EntryId, ErrorCode,
+    FesError, MetaFieldDecl, MetaKind, MetaRecord, PatchOp,
 };
 use fes2_patch::{apply_patch_ops, try_surgical_strip_list_item_subkeys};
 use serde_json::Value;
@@ -377,10 +377,7 @@ fn extract_object_split_field(
     let target = format!("field:{field}");
     for (sub_joined, val) in extracted {
         let full_key = format!("{field}.{sub_joined}");
-        let mut data = BTreeMap::new();
-        data.insert("source_key".to_owned(), Value::String(full_key.clone()));
-        data.insert("subkey".to_owned(), Value::String(sub_joined));
-        data.insert("value".to_owned(), val);
+        let data = mapping_record_data(field, &sub_joined, val);
         acc.records.push(make_meta_record(NewMetaSpec {
             kind: MetaKind::Comment,
             target: &target,
