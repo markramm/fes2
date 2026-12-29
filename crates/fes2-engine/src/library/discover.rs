@@ -7,7 +7,7 @@ use crate::library::cache::{
     active_config_path_hint, compute_cache_db_path, env_non_empty, io_kind_to_error_code,
     load_user_config, resolve_config_kb_path,
 };
-use crate::library::locked::{is_locked_dir, plan_for_locked_dir};
+use crate::library::locked::{hides_kb_yaml, hides_notes, is_locked_dir, plan_for_locked_dir};
 use crate::library::{
     load_kb_handle, try_insert_kb_handle, KbMountOptions, KbPathConfig, LibraryContext,
     LocalLibraryToml, UserConfigToml,
@@ -163,7 +163,7 @@ pub(crate) fn resolve_discovery_plan_for_library(
     }
 
     let kb_subdir = canonical_cwd.join("kb");
-    if is_locked_dir(&kb_subdir) {
+    if hides_kb_yaml(&kb_subdir) {
         let dir = std::fs::canonicalize(&kb_subdir).unwrap_or(kb_subdir);
         return Ok(plan_for_locked_dir(dir, user_cfg, missing_config_err));
     }
@@ -174,6 +174,11 @@ pub(crate) fn resolve_discovery_plan_for_library(
 
     if explicit_cwd && crate::library::schemaless::dir_contains_kb_markdown_files(&canonical_cwd) {
         return Ok(plan_for_kb_dir(canonical_cwd, user_cfg, missing_config_err));
+    }
+
+    if explicit_cwd && hides_notes(&kb_subdir) {
+        let dir = std::fs::canonicalize(&kb_subdir).unwrap_or(kb_subdir);
+        return Ok(plan_for_locked_dir(dir, user_cfg, missing_config_err));
     }
 
     if let Some(plan) = resolve_default_library_plan(&user_cfg)? {

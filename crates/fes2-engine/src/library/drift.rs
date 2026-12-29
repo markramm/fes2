@@ -9,7 +9,7 @@ use crate::library::discover::find_ancestor_file;
 use crate::library::drift_shadow::{
     collect_shadowed_configs, find_ancestor_library_toml_listing_dir, load_explicit_other_library,
 };
-use crate::library::locked::{is_locked_dir, names_only_itself};
+use crate::library::locked::{hides_kb_yaml, hides_notes, is_locked_dir, names_only_itself};
 use crate::library::{KbPathConfig, LocalLibraryToml, UserConfigToml};
 use fes2_model::{
     ErrorCode, FesError, KbSchema, LibraryDiffOutcome, LibraryKbDrift, LibraryKbInfo,
@@ -17,6 +17,8 @@ use fes2_model::{
 };
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+
+const LOCKED_KB_SUBDIR: &str = "unreadable directory ./kb (standalone KB)";
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedLibraryDef {
@@ -243,10 +245,8 @@ fn resolve_active_library(
     }
 
     let kb_subdir = canonical_cwd.join("kb");
-    if is_locked_dir(&kb_subdir) {
-        let dir = canonical_or_self(&kb_subdir);
-        let reason = "unreadable directory ./kb (standalone KB)";
-        return resolve_for_locked_dir(&dir, user_cfg, cfg_path, reason);
+    if hides_kb_yaml(&kb_subdir) {
+        return resolve_for_locked_dir(&kb_subdir, user_cfg, cfg_path, LOCKED_KB_SUBDIR);
     }
     if kb_subdir.join("kb.yaml").is_file() {
         let canon_kb_dir = canonical_or_self(&kb_subdir);
@@ -267,6 +267,9 @@ fn resolve_active_library(
             true,
             "schemaless KB directory with Markdown files",
         );
+    }
+    if explicit_cwd && hides_notes(&kb_subdir) {
+        return resolve_for_locked_dir(&kb_subdir, user_cfg, cfg_path, LOCKED_KB_SUBDIR);
     }
 
     if let Some(def_lib) = user_cfg
@@ -323,10 +326,13 @@ fn resolve_for_locked_dir(
     cfg_path: Option<&Path>,
     reason: &str,
 ) -> Result<ResolvedLibraryDef, FesError> {
-    let def = resolve_for_kb_dir(dir, user_cfg, cfg_path, false, reason)?;
-    let roots: Vec<PathBuf> = def.kbs.iter().map(|kb| PathBuf::from(&kb.path)).collect();
-    if names_only_itself(&roots, dir) {
-        return Ok(def);
+    let dir = canonical_or_self(dir);
+    // A library file that cannot be used is passed over there too.
+    if let Ok(def) = resolve_for_kb_dir(&dir, user_cfg, cfg_path, false, reason) {
+        let roots: Vec<PathBuf> = def.kbs.iter().map(|kb| PathBuf::from(&kb.path)).collect();
+        if names_only_itself(&roots, &dir) {
+            return Ok(def);
+        }
     }
     load_standalone_kb_def(&dir.join("kb.yaml"), reason)
 }

@@ -71,6 +71,24 @@ pub fn is_locked_dir(dir: &Path) -> bool {
         .is_err_and(|err| err.kind() == ErrorKind::PermissionDenied)
 }
 
+/// True when a `kb` subfolder may hold a `kb.yaml` that permissions hide. One that can still be
+/// listed shows whether it does.
+pub(crate) fn hides_kb_yaml(kb_subdir: &Path) -> bool {
+    let seen_absent = || {
+        std::fs::read_dir(kb_subdir).is_ok_and(|mut names| {
+            names.all(|entry| entry.is_ok_and(|e| !e.file_name().eq_ignore_ascii_case("kb.yaml")))
+        })
+    };
+    is_locked_dir(kb_subdir) && !seen_absent()
+}
+
+/// True when permissions hide the notes a `kb` subfolder may hold, whether or not it has a
+/// `kb.yaml`. Notes alone make a directory named with `-C` a KB.
+pub(crate) fn hides_notes(kb_subdir: &Path) -> bool {
+    is_locked_dir(kb_subdir)
+        || std::fs::read_dir(kb_subdir).is_err_and(|err| err.kind() == ErrorKind::PermissionDenied)
+}
+
 /// True when `roots` has `dir` itself and no KB that contains it.
 pub(crate) fn names_only_itself(roots: &[PathBuf], dir: &Path) -> bool {
     roots.iter().any(|root| root == dir)

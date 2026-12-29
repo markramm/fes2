@@ -498,4 +498,73 @@ mod locked {
         assert_eq!(code, 2, "{val}");
         assert_eq!(val["error"]["code"], "INVALID_ARGUMENT", "{val}");
     }
+
+    /// Mode 111 shows that there is no `kb.yaml`, but not whether there are notes, which are enough
+    /// to make the project a KB when it is named with `-C`.
+    #[test]
+    fn a_kb_subfolder_that_cannot_be_listed_does_not_fall_back_either() {
+        let fx = Fixture::new();
+        let Some((proj, locked)) = project_with_locked_kb(&fx) else {
+            return;
+        };
+        std::fs::set_permissions(&locked.0, std::fs::Permissions::from_mode(0o111)).unwrap();
+        for args in [LINT, CREATE] {
+            let (code, stdout, stderr) = fx.fes(&["-C", "../proj"]).args(args).text();
+            let ctx = format!("{args:?}\nstdout: {stdout}\nstderr: {stderr}");
+            assert_eq!(code, 1, "{ctx}");
+            assert!(stderr.contains("PERMISSION_DENIED"), "{ctx}");
+        }
+        let main_notes = std::fs::read_dir(fx.tmp.path().join("main/notes")).unwrap();
+        assert_eq!(main_notes.count(), 1);
+        let (_, which, _) = fx.fes(&["-C", "../proj", "library", "which"]).json();
+        assert_eq!(which["kbs"][0]["kb"], "kb", "{which}");
+        // Without `-C`, a `kb` folder that has no `kb.yaml` never counted.
+        let (code, report, _) = fx.fes(LINT).current_dir(&proj).json();
+        assert_eq!((code, &report["library"]), (0, &Value::from("lib")));
+    }
+
+    /// Mode 444 lists names but opens nothing, so it still shows whether there is a `kb.yaml`.
+    #[test]
+    fn a_kb_subfolder_seen_to_hold_no_kb_yaml_does_not_hide_the_notes_beside_it() {
+        let fx = Fixture::new();
+        let kb = fx.tmp.path().join("proj/kb");
+        std::fs::create_dir_all(&kb).unwrap();
+        std::fs::write(kb.join("a.md"), "A.\n").unwrap();
+        let Some((proj, locked)) = project_with_locked_kb(&fx) else {
+            return;
+        };
+        std::fs::set_permissions(&locked.0, std::fs::Permissions::from_mode(0o444)).unwrap();
+        // Alone, its notes may be the KB that was meant.
+        let (code, val, _) = fx.fes(&["-C", "../proj"]).args(CREATE).json();
+        assert_eq!(code, 1, "{val}");
+        assert_eq!(val["error"]["code"], "PERMISSION_DENIED", "{val}");
+
+        let note = "---\nid: own\ntitle: Own\ntype: note\n---\n\nBody.\n";
+        std::fs::write(proj.join("own.md"), note).unwrap();
+        let (_, which, _) = fx.fes(&["-C", "../proj", "library", "which"]).json();
+        assert_eq!(which["kbs"][0]["kb"], "proj", "{which}");
+        // A file in there that cannot be opened makes all of `proj` unreadable, so read it without.
+        std::fs::set_permissions(&kb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_file(kb.join("a.md")).unwrap();
+        std::fs::set_permissions(&kb, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let (code, val, stderr) = fx.fes(&["-C", "../proj", "get", "own"]).json();
+        assert_eq!(code, 0, "{val} {stderr}");
+        assert_eq!(val["id"], "own");
+    }
+
+    #[test]
+    fn library_which_agrees_when_a_library_file_beside_a_locked_kb_is_malformed() {
+        let fx = Fixture::new();
+        let kb = fx.tmp.path().join("proj/kb");
+        std::fs::create_dir_all(&kb).unwrap();
+        std::fs::write(kb.join(".fes2-library.toml"), "not = [").unwrap();
+        let Some((_, locked)) = project_with_locked_kb(&fx) else {
+            return;
+        };
+        std::fs::set_permissions(&locked.0, std::fs::Permissions::from_mode(0o111)).unwrap();
+        let (_, report, _) = fx.fes(&["-C", "../proj"]).args(QUERY).json();
+        assert_eq!(report["library"], "local-kb", "{report}");
+        let (_, which, _) = fx.fes(&["-C", "../proj", "library", "which"]).json();
+        assert_eq!(which["library_name"], "local-kb", "{which}");
+    }
 }
