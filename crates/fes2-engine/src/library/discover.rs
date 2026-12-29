@@ -7,6 +7,7 @@ use crate::library::cache::{
     active_config_path_hint, compute_cache_db_path, env_non_empty, io_kind_to_error_code,
     load_user_config, resolve_config_kb_path,
 };
+use crate::library::locked::{is_locked_dir, plan_for_locked_dir};
 use crate::library::{
     load_kb_handle, try_insert_kb_handle, KbMountOptions, KbPathConfig, LibraryContext,
     LocalLibraryToml, UserConfigToml,
@@ -152,6 +153,10 @@ pub(crate) fn resolve_discovery_plan(
         )));
     }
 
+    if is_locked_dir(&canonical_cwd) {
+        let dir = canonical_cwd;
+        return Ok(plan_for_locked_dir(dir, user_cfg, missing_config_err));
+    }
     if let Some(kb_yaml_path) = find_ancestor_file(&canonical_cwd, "kb.yaml") {
         let kb_dir = kb_yaml_path.parent().unwrap_or(&canonical_cwd);
         let canon_kb_dir = std::fs::canonicalize(kb_dir).unwrap_or_else(|_| kb_dir.to_path_buf());
@@ -164,12 +169,6 @@ pub(crate) fn resolve_discovery_plan(
             user_cfg,
             missing_config_err,
         });
-    }
-
-    if let Err(err) = std::fs::metadata(canonical_cwd.join("kb.yaml")) {
-        if err.kind() == ErrorKind::PermissionDenied {
-            return Ok(plan_for_kb_dir(canonical_cwd, user_cfg, missing_config_err));
-        }
     }
 
     if let Some((def_lib, kb_map)) = default_library_containing_kb(&user_cfg, &canonical_cwd) {
@@ -248,7 +247,7 @@ fn resolve_default_library_plan(
     )))
 }
 
-fn plan_for_kb_dir(
+pub(crate) fn plan_for_kb_dir(
     canon_kb_dir: PathBuf,
     user_cfg: UserConfigToml,
     missing_config_err: Option<FesError>,

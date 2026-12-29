@@ -1,0 +1,3 @@
+`-C` with a path that does not exist, is a file, or cannot be inspected fails with `INVALID_ARGUMENT` (exit 2) for every command, `mcp` and `serve` included. Before, `fes` could fall back to the KB around the current directory or to the default library, and read or write there. `init` and `demo` still accept a missing directory; `feedback` and `mcp-setup --project` no longer create one.
+`-C` with a locked directory inside a KB no longer reads or writes that KB; the directory is reported as unreadable.
+`fes lint` exits non-zero, with an error on stderr, when no KB in its scope could be read. Before, it reported no findings and exited 0.
