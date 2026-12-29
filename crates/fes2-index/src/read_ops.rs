@@ -394,13 +394,17 @@ impl SqliteIndex {
             .conn
             .prepare(
                 "SELECT DISTINCT relation, src_kb, src_id, via_kb FROM idx_edge
-                 WHERE dst_kb = ?1 AND (
-                     LOWER(dst_id) = LOWER(?2)
-                     OR LOWER(dst_id) = LOWER(?3)
-                     OR (?4 IS NOT NULL AND LOWER(dst_id) = LOWER(?4))
-                     OR (?5 IS NOT NULL AND LOWER(dst_id) = LOWER(?5))
-                     OR (source_kind = 'wikilink' AND dst_id LIKE ?6 ESCAPE '\\')
-                 )
+                 WHERE dst_kb = ?1 AND CASE WHEN source_kind = 'markdown_link'
+                     -- A relative Markdown link names a file: only the entry at that path.
+                     THEN ?5 IS NOT NULL AND dst_id = ?5
+                     ELSE (
+                         LOWER(dst_id) = LOWER(?2)
+                         OR LOWER(dst_id) = LOWER(?3)
+                         OR (?4 IS NOT NULL AND LOWER(dst_id) = LOWER(?4))
+                         OR (?5 IS NOT NULL AND LOWER(dst_id) = LOWER(?5))
+                         OR (source_kind = 'wikilink' AND dst_id LIKE ?6 ESCAPE '\\')
+                     )
+                 END
                  ORDER BY relation, src_kb, src_id",
             )
             .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;

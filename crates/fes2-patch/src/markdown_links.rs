@@ -78,8 +78,7 @@ fn destination(text: &str, start: usize) -> Option<(usize, usize, usize)> {
         if text[i + 1..close].contains('<') || text[i + 1..close].contains('\n') {
             return None;
         }
-        let end = text[close..].find(')')? + close;
-        return Some((i + 1, close, end));
+        return Some((i + 1, close, after_destination(text, close + 1)?));
     }
     let dest_start = i;
     let mut depth = 0usize;
@@ -92,10 +91,7 @@ fn destination(text: &str, start: usize) -> Option<(usize, usize, usize)> {
                 }
                 depth -= 1;
             }
-            b' ' | b'\t' => {
-                let end = text[i..].find(')')? + i;
-                return Some((dest_start, i, end));
-            }
+            b' ' | b'\t' => return Some((dest_start, i, after_destination(text, i)?)),
             _ => {}
         }
         i += 1;
@@ -110,6 +106,46 @@ fn has_scheme(dest: &str) -> bool {
     let mut chars = scheme.chars();
     chars.next().is_some_and(|c| c.is_ascii_alphabetic())
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+/// The index of the `)` that closes a link whose destination ends at `start`: optional spaces,
+/// an optional `"title"`, `'title'` or `(title)`, optional spaces, then `)`. `None` if anything
+/// else follows, because then it is not a link.
+fn after_destination(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let skip_spaces = |mut i: usize| {
+        while matches!(bytes.get(i), Some(b' ' | b'\t')) {
+            i += 1;
+        }
+        i
+    };
+    let mut i = skip_spaces(start);
+    let closer = match bytes.get(i)? {
+        b')' => return Some(i),
+        b'"' => b'"',
+        b'\'' => b'\'',
+        b'(' => b')',
+        _ => return None,
+    };
+    i += 1;
+    while bytes.get(i)? != &closer || is_escaped(bytes, i) {
+        i += 1;
+    }
+    i = skip_spaces(i + 1);
+    (bytes.get(i)? == &b')').then_some(i)
+}
+
+/// Removes CommonMark backslash escapes: `\)` is `)`, for any ASCII punctuation.
+fn unescape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.peek().is_some_and(|n| n.is_ascii_punctuation()) {
+            continue;
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn percent_decode(raw: &str) -> String {
@@ -153,10 +189,13 @@ fn to_link_ref(
         return None;
     }
     let (raw_path, anchor) = match raw_dest.split_once('#') {
-        Some((p, a)) => (p, Some(percent_decode(a)).filter(|a| !a.is_empty())),
+        Some((p, a)) => (
+            p,
+            Some(percent_decode(&unescape(a))).filter(|a| !a.is_empty()),
+        ),
         None => (raw_dest, None),
     };
-    let path = percent_decode(raw_path);
+    let path = percent_decode(&unescape(raw_path));
     if !is_markdown_path(&path) {
         return None;
     }
@@ -304,6 +343,20 @@ mod tests {
                 ("ok.markdown".to_owned(), None)
             ]
         );
+    }
+
+    #[test]
+    fn unescapes_backslashes_and_requires_a_real_title() {
+        assert_eq!(paths(r"[e](b\).md)"), vec![("b).md".to_owned(), None)]);
+        assert_eq!(
+            paths(r#"[t](a.md "Title") [u](<b c.md> 'x') [v](d.md (y))"#),
+            vec![
+                ("a.md".to_owned(), None),
+                ("b c.md".to_owned(), None),
+                ("d.md".to_owned(), None)
+            ]
+        );
+        assert!(paths("[t](zz.md and more)").is_empty());
     }
 
     #[test]

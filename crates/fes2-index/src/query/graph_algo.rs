@@ -152,7 +152,14 @@ pub(crate) fn load_edges_with_via(
     let mut out = Vec::new();
     let mut via_cache: HashMap<EntryKey, bool> = HashMap::new();
     for row in rows {
-        let e = row.map_err(sql_err)?;
+        let mut e = row.map_err(sql_err)?;
+        if e.source_kind == crate::sync::body_links::MARKDOWN_LINK {
+            // The edge names a file; walk to the entry stored there, or not at all.
+            let Some(id) = index.entry_id_by_rel_path(&e.dst_kb, &e.dst_id) else {
+                continue;
+            };
+            e.dst_id = id;
+        }
         if via_filter.is_active() {
             let (Some(vkb), Some(vid)) = (&e.via_kb, &e.via_id) else {
                 continue;

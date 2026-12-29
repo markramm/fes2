@@ -1,9 +1,11 @@
 //! Indexes relative Markdown links (`[text](../other.md)`) as `markdown_link` edges.
 //!
 //! The edge's target is the linked file's path relative to the KB root, such as
-//! `ops/runbook.md`. Reads resolve it to the entry stored at that path, so a link still finds
-//! a target that sets its own `id:`. A link that climbs out of the KB keeps the path as written
-//! and does not resolve.
+//! `ops/runbook.md`. Reads resolve it to the entry stored at exactly that path
+//! ([`SqliteIndex::resolve_edge_target`](crate::SqliteIndex::resolve_edge_target)), so a link
+//! finds a target that sets its own `id:`, and a link to a missing file never lands on an entry
+//! that merely shares its name. A link that climbs out of the KB is not an edge: the files
+//! outside the KB are not FeS2's to see.
 
 use crate::sync::entry::sql_err;
 use fes2_model::FesError;
@@ -16,7 +18,7 @@ pub const MARKDOWN_LINK: &str = "markdown_link";
 
 /// The path of `link` (relative to the file at `src_rel_path`) relative to the KB root, with
 /// `.` and `..` removed, or `None` if it climbs out of the KB.
-pub(crate) fn resolve_relative_link(src_rel_path: &str, link: &str) -> Option<String> {
+pub fn resolve_relative_link(src_rel_path: &str, link: &str) -> Option<String> {
     let mut parts: Vec<&str> = src_rel_path.split('/').collect();
     parts.pop();
     for segment in link.split('/') {
@@ -40,8 +42,9 @@ pub(crate) fn index_markdown_links(
 ) -> Result<(), FesError> {
     let mut seen = BTreeSet::new();
     for link in &parsed.markdown_links {
-        let target =
-            resolve_relative_link(rel_path, &link.path).unwrap_or_else(|| link.path.clone());
+        let Some(target) = resolve_relative_link(rel_path, &link.path) else {
+            continue;
+        };
         if !seen.insert(target.clone()) {
             continue;
         }

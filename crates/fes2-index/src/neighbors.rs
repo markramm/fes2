@@ -95,7 +95,7 @@ impl<'a> BfsState<'a> {
             }
             let in_scope = self.query.scope.contains(&dst_kb);
             let resolved_id = if in_scope {
-                self.index.resolve_link_target(&dst_kb, &raw_dst_id)
+                self.index.resolve_edge_target(&dst_kb, &rel, &raw_dst_id)
             } else {
                 None
             };
@@ -341,6 +341,17 @@ pub fn traverse_neighbors(
 }
 
 impl SqliteIndex {
+    /// Resolves the target of an edge with relation `relation` to its entry `id`. A relative
+    /// Markdown link names a file, so it resolves only to the entry stored at exactly that path;
+    /// every other link goes through [`Self::resolve_link_target`].
+    pub fn resolve_edge_target(&self, kb: &str, relation: &str, raw: &str) -> Option<String> {
+        if relation == crate::sync::body_links::MARKDOWN_LINK {
+            self.entry_id_by_rel_path(kb, raw)
+        } else {
+            self.resolve_link_target(kb, raw)
+        }
+    }
+
     /// Resolves a link target (`id`, `subdir/id`, `subdir/stem.md`, `rel_path`, or case-folded match) to its indexed entry `id`.
     pub fn resolve_link_target(&self, kb: &str, raw_id: &str) -> Option<String> {
         let trimmed = raw_id.trim();
