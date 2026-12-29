@@ -26,9 +26,9 @@ This configures `core.hooksPath` to `.githooks/` so formatting, code-health guar
 
 ```bash
 git worktree add ../worktrees/<slug> -b feat/<slug> main
-# Optional: share target/ across worktrees to avoid recompiling dependencies
-export CARGO_TARGET_DIR="$(pwd)/target"
 ```
+
+Let each worktree keep its own `target/`. Do not point `CARGO_TARGET_DIR` at one folder for several worktrees: it has led to testing the wrong branch.
 
 ### The cycle for every change
 
@@ -73,6 +73,15 @@ scripts/heavy_lock --non-blocking -- cargo test --workspace
 ```
 
 `scripts/heavy_lock` uses POSIX `fcntl.flock`, writes PID/command diagnostics after acquiring the lock, forwards the child exit code, and releases automatically on normal exit or crash/`SIGKILL` (override the lock path in tests via `FES2_HEAVY_LOCK_PATH`).
+
+### Keeping build output small
+
+A full check run (Clippy and tests, with and without default features) leaves several GB in `target/debug`, and it grows as you work.
+
+- **Clean debug output:** `cargo clean --profile dev` removes `target/debug` and keeps `target/release`. Plain `cargo clean` deletes both, including a release `fes` that your `PATH` may reach through a symlink.
+- **Short-lived worktrees and agent runs:** `export CARGO_INCREMENTAL=0` skips the state cargo saves to speed up small rebuilds. Leave it unset where you edit and rebuild often.
+- **Builds outside the repository:** if you point a build at a temporary folder, delete the folder when you finish.
+- **Debug info:** workspace crates build with `debug = "line-tables-only"`, so backtraces show file and line, but a debugger cannot show local variables. For a debugger session, build with `CARGO_PROFILE_DEV_DEBUG=full`.
 
 ## Using the Dogfooded Project KB (`fes -C kb`)
 

@@ -77,6 +77,8 @@ mod mounts_and_embeds;
 mod move_link_targets;
 #[path = "../move_rewrites_links.rs"]
 mod move_rewrites_links;
+#[path = "../moved_records_are_not_checks.rs"]
+mod moved_records_are_not_checks;
 #[path = "../nested_ref_lint_and_graph.rs"]
 mod nested_ref_lint_and_graph;
 #[path = "../optin_claims_edges.rs"]

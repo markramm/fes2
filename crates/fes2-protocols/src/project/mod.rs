@@ -17,7 +17,7 @@ use crate::project::fields::{
     json_val_to_str, resolve_slot_or_literal_opt, scale_to_micros,
 };
 use crate::project::normalize::{normalize_address, parse_temporal_bounds};
-use crate::project::verification::{eval_verification_state, is_promoting_verification_with_kbs};
+use crate::project::verification::{eval_verification_state, retires_superseded_record};
 use fes2_model::{
     split_entry_ref, EpistemicPolicySpec, IdentifiableBinding, LocatableBinding, MetaKind,
     MetaRecord, QuantifiableBinding, QuantitySlotBinding, SynthesizingBinding, TemporalBinding,
@@ -529,9 +529,7 @@ fn project_verifications(
 ) {
     let superseded_ids: BTreeSet<&str> = records
         .iter()
-        .filter(|r| {
-            r.resolved || is_promoting_verification_with_kbs(r, eval_ctx.policy, eval_ctx.known_kbs)
-        })
+        .filter(|r| retires_superseded_record(r, eval_ctx.policy, eval_ctx.known_kbs))
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
     for rec in records {
