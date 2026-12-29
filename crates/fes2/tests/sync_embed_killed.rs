@@ -1,6 +1,6 @@
 //! `fes sync --embed` killed partway keeps what it finished; the next run embeds only the rest.
 #![cfg(feature = "semantic")]
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common::{isolated_command, Fes};
 use serde_json::Value;
@@ -53,14 +53,27 @@ fn spawn_embedding(kb: &Path, cache: &Path) -> Child {
         .unwrap()
 }
 
+/// Kills an embedding run once it has stored something. Returns how many notes are left, which is
+/// 0 if the run finished first.
+fn kill_partway(kb: &Path, cache: &Path, total: u64) -> u64 {
+    let mut child = spawn_embedding(kb, cache);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while unembedded(kb, cache) == total && child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "nothing stored after 120 s");
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    unembedded(kb, cache)
+}
+
 #[test]
 fn a_killed_sync_embed_resumes_with_only_the_missing_entries() {
     let tmp = TempDir::new().unwrap();
     let kb = tmp.path().join("kb");
-    let cache = tmp.path().join("cache");
+    let clean_cache = tmp.path().join("clean-cache");
     std::fs::create_dir_all(&kb).unwrap();
     let kb_arg = kb.to_str().unwrap();
-    fes_json(&kb, &cache, &["init", kb_arg, "--template", "notes"]);
+    fes_json(&kb, &clean_cache, &["init", kb_arg, "--template", "notes"]);
     let paragraph = "Tax-exempt municipal conduit bond financing disclosure memorandum. ";
     for i in 0..NOTES {
         let body = paragraph.repeat(300);
@@ -70,33 +83,27 @@ fn a_killed_sync_embed_resumes_with_only_the_missing_entries() {
         )
         .unwrap();
     }
-    fes_json(&kb, &cache, &["sync"]);
-    let total = unembedded(&kb, &cache);
-    assert!(total >= NOTES, "{total} entries indexed");
 
-    let mut child = spawn_embedding(&kb, &cache);
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while unembedded(&kb, &cache) == total {
-        assert!(
-            child.try_wait().unwrap().is_none(),
-            "the run ended without storing anything"
-        );
-        assert!(Instant::now() < deadline, "nothing stored after 120 s");
+    // On a busy machine a run can finish before it is killed, so try again with an empty cache.
+    let mut partway = None;
+    for attempt in 0..5 {
+        let cache = tmp.path().join(format!("cache-{attempt}"));
+        fes_json(&kb, &cache, &["sync"]);
+        let total = unembedded(&kb, &cache);
+        assert!(total >= NOTES, "{total} entries indexed");
+        let missing = kill_partway(&kb, &cache, total);
+        if missing > 0 && missing < total {
+            partway = Some((cache, missing));
+            break;
+        }
     }
-    child.kill().unwrap();
-    child.wait().unwrap();
-
-    let missing = unembedded(&kb, &cache);
-    assert!(
-        missing > 0 && missing < total,
-        "expected a partly embedded KB, {missing} of {total} missing"
-    );
+    let (cache, missing) = partway.expect("no killed run left the KB partly embedded");
     let resumed = fes_json(&kb, &cache, &["sync", "--embed"]);
     assert_eq!(resumed["entries_embedded"].as_u64(), Some(missing));
     assert_eq!(unembedded(&kb, &cache), 0);
 
     // A partly stored entry would have been skipped, leaving fewer passages than a clean run.
-    let clean = fes_json(&kb, &tmp.path().join("clean-cache"), &["sync", "--embed"]);
+    let clean = fes_json(&kb, &clean_cache, &["sync", "--embed"]);
     let count = |v: &Value, key: &str| v[key].as_u64().unwrap();
     assert_eq!(
         count(&resumed, "chunks_embedded") + count(&resumed, "chunks_skipped"),
