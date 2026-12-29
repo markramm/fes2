@@ -221,3 +221,14 @@ fn migrate_restates_records_of_both_shapes_when_the_mapping_changes() {
         kb.assert_nothing_stale();
     }
 }
+
+/// Readers skip a record whose `source_key` is exactly `v1_snapshot`.
+#[test]
+fn migrate_keeps_a_sub_key_of_a_mapping_named_v1_snapshot() {
+    let kb = Kb::new(&["v1_snapshot.a"], "v1_snapshot:\n  model: m\n  a: 0.9\n");
+    let before = frontmatter(&kb.file());
+    kb.migrate();
+    assert_eq!(kb.get().meta_fields.unwrap()["v1_snapshot"]["a"], 0.9);
+    kb.inline();
+    assert_eq!(frontmatter(&kb.file()), before);
+}

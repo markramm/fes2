@@ -89,7 +89,11 @@ impl<'a> MappingRecord<'a> {
 /// Builds the `data` of a record that gives `value` for the sub-key `subkey` of `field`.
 pub fn mapping_record_data(field: &str, subkey: &str, value: Value) -> BTreeMap<String, Value> {
     let text = |s: &str| Value::String(s.to_owned());
-    if NEVER_A_VALUE.contains(&subkey) || READ_AS_SOMETHING_ELSE.contains(&subkey) {
+    // Readers skip a record whose `source_key` is exactly `v1_snapshot`.
+    if field == "v1_snapshot"
+        || NEVER_A_VALUE.contains(&subkey)
+        || READ_AS_SOMETHING_ELSE.contains(&subkey)
+    {
         return BTreeMap::from([
             ("source_key".to_owned(), text(&format!("{field}.{subkey}"))),
             ("subkey".to_owned(), text(subkey)),
