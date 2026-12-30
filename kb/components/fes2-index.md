@@ -37,7 +37,7 @@ tags:
 - Epistemic state has two implementations, one in Rust and one in SQL, and they must agree (`epistemic/`). See [[adr-0008]].
 - Leases are kept in a separate database, `leases.db`, keyed by KB root and entry id. An expired lease counts as absent.
 - A database written by a newer version of FeS2 is refused with an error; one written by an older version is upgraded in place.
-- A damaged index database is moved aside, never deleted, and a new one is built from the files. SQLite's integrity check decides, so a busy database or a damaged `leases.db` does not move it (`recover.rs`; the engine's `library/recover.rs` runs it and warns).
+- A damaged index database is moved aside, never deleted, and a new one is built from the files. SQLite's integrity check decides, so a busy database, pages that cannot be read for now, or a damaged `leases.db` do not move it (`recover.rs`; the engine's `library/recover.rs` runs it and warns).
 - Symlinks are skipped when sync walks a KB.
 
 ## Layout

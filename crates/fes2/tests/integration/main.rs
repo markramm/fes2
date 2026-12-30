@@ -98,6 +98,8 @@ mod human_completions_tty;
 mod human_status_edit;
 #[path = "../import_v1_cli.rs"]
 mod import_v1_cli;
+#[path = "../index_read_errors.rs"]
+mod index_read_errors;
 #[path = "../large_corpus_daemon.rs"]
 mod large_corpus_daemon;
 #[path = "../large_corpus_regressions.rs"]

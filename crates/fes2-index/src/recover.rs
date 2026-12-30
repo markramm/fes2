@@ -7,7 +7,7 @@
 use crate::SqliteIndex;
 use chrono::Utc;
 use fes2_model::{ErrorCode, FesError};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{ffi, Connection, OpenFlags};
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -144,10 +144,27 @@ fn inspect_damage(db_path: &Path, open_lock: Option<File>) -> Option<Connection>
         .busy_timeout(Duration::from_secs(10))
         .and_then(|()| conn.query_row("PRAGMA integrity_check(1)", [], |r| r.get::<_, String>(0)));
     let damaged = match verdict {
-        Ok(text) => text != "ok",
+        Ok(text) => reports_damage(&text),
         Err(err) => is_damage(&err),
     };
     damaged.then_some(conn)
+}
+
+/// Reads the first problem that the check found. A page it could not read, as when a network disk
+/// drops out, is a problem to SQLite but says nothing about the file.
+fn reports_damage(text: &str) -> bool {
+    // Free and overflow pages: SQLite does not say why.
+    if text == "ok" || text.contains("failed to get page ") {
+        return false;
+    }
+    match text.split_once("unable to get the page. error code=") {
+        Some((_, code)) => code.trim().parse().is_ok_and(|code: i32| {
+            // SQLite itself counts the last, a failing disk (`EIO`), as corruption.
+            matches!(code & 0xff, ffi::SQLITE_CORRUPT | ffi::SQLITE_NOTADB)
+                || code == ffi::SQLITE_IOERR_CORRUPTFS
+        }),
+        None => true,
+    }
 }
 
 fn is_damage(err: &rusqlite::Error) -> bool {
@@ -227,8 +244,30 @@ fn io_error(what: &str, path: &Path, err: &std::io::Error) -> FesError {
 
 #[cfg(test)]
 mod tests {
-    use super::set_aside_damaged_index;
+    use super::{reports_damage, set_aside_damaged_index};
     use crate::SqliteIndex;
+
+    #[test]
+    fn a_page_that_cannot_be_read_is_not_damage() {
+        let page = |code: i32| {
+            reports_damage(&format!(
+                "*** in database main ***\nTree 6 page 227: unable to get the page. error code={code}"
+            ))
+        };
+        for unreadable in [266, 3082, 10, 7] {
+            assert!(!page(unreadable), "{unreadable}");
+        }
+        for damaged in [11, 26, 8458] {
+            assert!(page(damaged), "{damaged}");
+        }
+        assert!(!reports_damage("ok"));
+        assert!(!reports_damage(
+            "*** in database main ***\nFreelist: failed to get page 227"
+        ));
+        assert!(reports_damage(
+            "*** in database main ***\nTree 6 page 227: btreeInitPage() returns error code 11"
+        ));
+    }
 
     #[test]
     fn a_sound_index_stays_and_a_damaged_one_moves_only_under_the_lock() {
