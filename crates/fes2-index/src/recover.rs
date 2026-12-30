@@ -71,6 +71,11 @@ impl SqliteIndex {
 /// it is not: also when another process has just replaced it, since the check runs under a lock.
 /// The message of an error is a full sentence for the user.
 pub fn set_aside_damaged_index(db_path: &Path) -> Result<Option<MovedIndex>, FesError> {
+    // First without the lock: checking a large, sound index takes seconds, and every open in the
+    // cache directory would wait for it.
+    if inspect_damage(db_path, lock_for_open(db_path)).is_none() {
+        return Ok(None);
+    }
     let lock_path = swap_lock_path(db_path);
     let _lock = open_lock_file(&lock_path)
         .and_then(|file| file.lock().map(|()| file))
@@ -81,7 +86,7 @@ pub fn set_aside_damaged_index(db_path: &Path) -> Result<Option<MovedIndex>, Fes
                 &err,
             )
         })?;
-    let Some(damaged) = inspect_damage(db_path) else {
+    let Some(damaged) = inspect_damage(db_path, None) else {
         return Ok(None);
     };
     let had_change_log = has_rows(&damaged, "idx_change");
@@ -128,9 +133,13 @@ fn open_lock_file(path: &Path) -> std::io::Result<File> {
 
 /// A connection to the database if it is damaged. `None` when it is sound, or when something
 /// other than damage stops the check.
-fn inspect_damage(db_path: &Path) -> Option<Connection> {
+///
+/// `open_lock` is let go after the first read, before the long check.
+fn inspect_damage(db_path: &Path, open_lock: Option<File>) -> Option<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(db_path, flags).ok()?;
+    let _ = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
+    drop(open_lock);
     let verdict = conn
         .busy_timeout(Duration::from_secs(10))
         .and_then(|()| conn.query_row("PRAGMA integrity_check(1)", [], |r| r.get::<_, String>(0)));
@@ -222,16 +231,20 @@ mod tests {
     use crate::SqliteIndex;
 
     #[test]
-    fn a_sound_index_is_never_called_damaged() {
+    fn a_sound_index_stays_and_a_damaged_one_moves_only_under_the_lock() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("i.db");
         let index = SqliteIndex::open(&db).unwrap();
         assert_eq!(set_aside_damaged_index(&db).unwrap(), None);
         drop(index);
+
+        // Without the lock a sound index is still just sound, and a damaged one stays in place.
         std::fs::remove_file(dir.path().join("index-swap.lock")).unwrap();
         std::fs::create_dir(dir.path().join("index-swap.lock")).unwrap();
+        assert_eq!(set_aside_damaged_index(&db).unwrap(), None);
+        std::fs::write(&db, b"junk".repeat(500)).unwrap();
         let err = set_aside_damaged_index(&db).unwrap_err();
-        assert!(!err.message.contains("is damaged"), "{err}");
+        assert!(err.message.contains("index-swap.lock"), "{err}");
         assert!(db.is_file());
     }
 }

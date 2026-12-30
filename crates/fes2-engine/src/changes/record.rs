@@ -274,6 +274,9 @@ impl EngineSession {
         request: Request,
     ) -> Result<(Outcome, Option<(u64, u64)>), FesError> {
         fes2_model::param_bounds::validate_request_params(&request)?;
+        if self.index.is_replaced(&self.ctx.cache_db_path) {
+            self.reopen_index()?;
+        }
         let again = repeatable(&request);
         match (self.dispatch_once(principal, request), again) {
             (Err(err), Some(request)) => {
@@ -281,7 +284,7 @@ impl EngineSession {
                 self.reopen_index()?;
                 self.dispatch_once(principal, request)
             }
-            (Err(err), None) => Err(after_failed_write(&self.ctx, err)),
+            (Err(err), None) => Err(after_failed_write(&self.ctx, self.index.file_id(), err)),
             (ok, _) => ok,
         }
     }

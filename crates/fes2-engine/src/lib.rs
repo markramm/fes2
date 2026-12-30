@@ -361,7 +361,7 @@ impl Engine {
                 let (index, synced) = open_synced(&mut ctx, &allowed_kbs, with_leases)?;
                 self.dispatch_once(principal, &ctx, index, synced, request)
             }
-            (Err(err), None) => Err(after_failed_write(&ctx, err)),
+            (Err(err), None) => Err(after_failed_write(&ctx, seen, err)),
             (ok, _) => ok,
         }
     }

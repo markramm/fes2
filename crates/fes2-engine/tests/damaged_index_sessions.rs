@@ -3,7 +3,11 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use fes2_engine::Engine;
-use fes2_model::{CreateRequest, ErrorCode, Outcome, QueryRequest, Request};
+#[cfg(unix)]
+use fes2_index::SqliteIndex;
+#[cfg(unix)]
+use fes2_model::ErrorCode;
+use fes2_model::{CreateRequest, Outcome, QueryRequest, Request};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -130,6 +134,25 @@ fn an_open_session_follows_an_index_another_process_rebuilt() {
     session.execute(create("n-3")).unwrap();
     assert_eq!(hits(read.execute(query()).unwrap()), 3, "same database");
     assert_eq!(hits(fx.engine().execute(query()).unwrap()), 3);
+
+    // A `sync` request gets no sync before it, so it must notice by itself.
+    std::fs::rename(&db, fx.cache().join("old-2")).unwrap();
+    fx.engine().execute(query()).unwrap();
+    std::fs::write(
+        fx.tmp.path().join("kb/n-4.md"),
+        "---\nid: n-4\ntype: note\ntitle: Four\n---\n\nWalrus.\n",
+    )
+    .unwrap();
+    let sync = Request::Sync {
+        kb: None,
+        embed: false,
+    };
+    session.execute(sync).unwrap();
+    let live = SqliteIndex::open_read_only(&db).unwrap();
+    assert_eq!(
+        live.entry_id_by_rel_path("live", "n-4.md").as_deref(),
+        Some("n-4")
+    );
 }
 
 // As above: the move needs a system that lets an open file be renamed.

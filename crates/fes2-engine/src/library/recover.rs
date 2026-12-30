@@ -66,16 +66,20 @@ pub(crate) fn set_aside_or(
 
 /// Moves a damaged index aside after the write that hit it failed with `err`, and says in the
 /// error what to check, since the write is not run again.
-pub(crate) fn after_failed_write(ctx: &LibraryContext, err: FesError) -> FesError {
+pub(crate) fn after_failed_write(
+    ctx: &LibraryContext,
+    seen: Option<IndexFileId>,
+    err: FesError,
+) -> FesError {
     if err.code != ErrorCode::IndexError {
         return err;
     }
-    let moved = match set_aside_damaged_index(&ctx.cache_db_path) {
-        Ok(Some(moved)) => moved,
+    match set_aside_damaged_index(&ctx.cache_db_path) {
+        Ok(Some(moved)) => warn_moved(ctx, &moved),
+        Ok(None) if index_file_id(&ctx.cache_db_path) != seen => {}
         Ok(None) => return err,
         Err(cause) => return err.with_suggestion(cause.message),
-    };
-    warn_moved(ctx, &moved);
+    }
     err.with_suggestion(
         "The index database was damaged and has been moved aside; the next command rebuilds it. Check whether this write reached the files (for example with `fes get <id>`) before you run it again.",
     )
