@@ -238,9 +238,9 @@ def needs_pin(file_path: Path) -> tuple[bool, str | None]:
             value = re.sub(r"(^|\s)#.*", "", found.group(1)).strip()
             if value.lower() not in ("", "~", "null", "''", '""'):
                 return False, None
-            # `id:` may have its value on the next line, indented.
-            below = lines[number] if number < len(lines) else ""
-            if not value and below[:1] == " " and not below.lstrip().startswith("#"):
+            # `id:` may have its value on a later line, indented, after blank lines and comments.
+            below = (li for li in lines[number:] if li.strip() and not li.lstrip().startswith("#"))
+            if not value and next(below, "")[:1] == " ":
                 return False, None
             return False, "empty_id"
     return True, None
@@ -252,10 +252,15 @@ def cmd_pin(kb_dir: str) -> dict:
     The bytes are the engine's own, so that the suite grades FeS2 and not this script. Do not
     correct them here: where they differ from the format, the case must fail.
     """
+    # Which of two files keeps a shared id is the operator's choice. `list` names only one of them.
+    _, lint = run_fes(kb_dir, "lint", "--rule", "duplicate_id", ok=(0, 5))
+    shared = {finding["path"] for finding in lint["findings"] if finding["rule"] == "duplicate_id"}
     refused: dict[str, dict] = {}
-    for rel_path in cmd_list(kb_dir)["paths"]:
+    for rel_path in sorted(shared.union(cmd_list(kb_dir)["paths"])):
         needed, reason = needs_pin(Path(kb_dir) / rel_path)
-        if needed:
+        if needed and rel_path in shared:
+            reason = "collision"
+        elif needed:
             _, answer = run_fes(kb_dir, "get", rel_path, ok=(0, 1, 2, 3, 4, 5))
             if "error" not in answer:
                 pin = ("--set", f"id={answer['id']}", "--expect-hash", answer["content_hash"])
