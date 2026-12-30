@@ -1,7 +1,7 @@
 //! Graph work behind `graph.*` predicates: loads the edges a read scope allows, walks them
 //! breadth-first from seed entries, and finds cycles with Tarjan's algorithm.
 //!
-//! A walk stops adding entries once it has visited `MAX_GRAPH_VISITED` of them.
+//! A walk visits at most `MAX_GRAPH_VISITED` entries, and reports when that left any out.
 
 use crate::protocol::read::scope_in_clause;
 use crate::query::graph::{GraphViaFilter, ScopedEdge};
@@ -11,7 +11,7 @@ use fes2_model::{split_entry_ref, EntryKey, ErrorCode, FesError, ReadScope};
 use rusqlite::{params, params_from_iter, types::Value as SqlValue};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-const MAX_GRAPH_VISITED: usize = 50_000;
+pub(crate) const MAX_GRAPH_VISITED: usize = 50_000;
 
 /// The `source_kind`s of links written in an entry's body rather than declared in its fields.
 pub(crate) const BODY_LINK_KINDS: [&str; 2] = ["wikilink", crate::sync::body_links::MARKDOWN_LINK];
@@ -370,13 +370,23 @@ pub(crate) fn resolve_seeds(
     Ok(out)
 }
 
+/// The entries a walk reached, not counting its seeds.
+#[derive(Debug, Default)]
+pub(crate) struct GraphWalk {
+    pub(crate) reached: BTreeSet<EntryKey>,
+    /// The visit cap left out at least one entry within the depth limit.
+    pub(crate) truncated: bool,
+}
+
+/// Walks `edges` breadth-first from `seeds`, within `(max_depth, max_visited)`. Seeds count as
+/// visited.
 pub(crate) fn bfs_traverse(
     edges: &[ScopedEdge],
     meta: &RelationMetaMap,
     seeds: &[EntryKey],
-    max_depth: usize,
+    limits: (usize, usize),
     mode: EdgeTraversal,
-) -> BTreeSet<EntryKey> {
+) -> GraphWalk {
     let mut adj: HashMap<(&str, &str), Vec<(&str, &str)>> = HashMap::new();
     for e in edges {
         let src = (e.src_kb.as_str(), e.src_id.as_str());
@@ -398,42 +408,40 @@ pub(crate) fn bfs_traverse(
             adj.entry(dst).or_default().push(src);
         }
     }
-    run_bounded_bfs(&adj, seeds, max_depth)
+    run_bounded_bfs(&adj, seeds, limits)
 }
 
 fn run_bounded_bfs(
     adj: &HashMap<(&str, &str), Vec<(&str, &str)>>,
     seeds: &[EntryKey],
-    max_depth: usize,
-) -> BTreeSet<EntryKey> {
-    let mut reached = BTreeSet::new();
+    (max_depth, max_visited): (usize, usize),
+) -> GraphWalk {
+    let mut walk = GraphWalk::default();
     let mut seen: HashSet<EntryKey> = seeds.iter().cloned().collect();
-    let mut queue: VecDeque<(String, String, usize)> = seeds
-        .iter()
-        .map(|key| (key.kb.clone(), key.id.clone(), 0))
-        .collect();
+    let mut queue: VecDeque<(EntryKey, usize)> = seeds.iter().map(|key| (key.clone(), 0)).collect();
 
-    while let Some((kb, id, depth)) = queue.pop_front() {
-        if depth >= max_depth || seen.len() >= MAX_GRAPH_VISITED {
+    while let Some((key, depth)) = queue.pop_front() {
+        if depth >= max_depth {
             continue;
         }
-        let Some(nexts) = adj.get(&(kb.as_str(), id.as_str())) else {
+        let Some(nexts) = adj.get(&(key.kb.as_str(), key.id.as_str())) else {
             continue;
         };
         for &(nkb, nid) in nexts {
-            if seen.len() >= MAX_GRAPH_VISITED {
-                break;
-            }
             let next_key = EntryKey::new(nkb, nid);
-            if seen.insert(next_key.clone()) {
-                reached.insert(next_key.clone());
-                if seen.len() < MAX_GRAPH_VISITED {
-                    queue.push_back((next_key.kb, next_key.id, depth + 1));
-                }
+            if seen.contains(&next_key) {
+                continue;
             }
+            if seen.len() >= max_visited {
+                walk.truncated = true;
+                return walk;
+            }
+            seen.insert(next_key.clone());
+            walk.reached.insert(next_key.clone());
+            queue.push_back((next_key, depth + 1));
         }
     }
-    reached
+    walk
 }
 
 struct SccGraph {
@@ -545,40 +553,4 @@ pub(crate) fn compute_tarjan_sccs(edges: &[ScopedEdge]) -> Vec<Vec<EntryKey>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::build_edges_sql;
-    use fes2_model::ReadScope;
-    use rusqlite::types::Value as SqlValue;
-
-    #[test]
-    fn build_edges_sql_pushes_read_scope_and_fails_closed_when_empty() {
-        let empty = ReadScope::from_kbs::<[&str; 0], &str>([]);
-        assert!(build_edges_sql(&empty, &[], false, false).is_none());
-        assert!(build_edges_sql(&empty, &["related".to_owned()], true, true).is_none());
-
-        let scope = ReadScope::from_kbs(["alpha", "beta"]);
-        let (sql, args) = build_edges_sql(&scope, &["related".to_owned()], false, false)
-            .expect("non-empty scope builds SQL");
-        assert!(sql.contains("src_kb IN (?, ?)"));
-        assert!(sql.contains("dst_kb IN (?, ?)"));
-        assert!(sql.contains("(via_kb IS NULL OR via_kb IN (?, ?))"));
-        assert_eq!(
-            args,
-            vec![
-                SqlValue::Text("related".to_owned()),
-                SqlValue::Text("alpha".to_owned()),
-                SqlValue::Text("beta".to_owned()),
-                SqlValue::Text("alpha".to_owned()),
-                SqlValue::Text("beta".to_owned()),
-                SqlValue::Text("alpha".to_owned()),
-                SqlValue::Text("beta".to_owned()),
-            ]
-        );
-
-        let (via_sql, via_args) =
-            build_edges_sql(&scope, &[], true, false).expect("active via builds SQL");
-        assert!(via_sql.contains("via_kb IN (?, ?) AND via_id IS NOT NULL"));
-        assert!(!via_sql.contains("via_kb IS NULL OR"));
-        assert_eq!(via_args.len(), 6);
-    }
-}
+mod tests;

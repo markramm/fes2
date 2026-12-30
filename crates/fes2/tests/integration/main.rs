@@ -84,6 +84,8 @@ mod fts5_and_epistemic_cli;
 mod fts5_epistemic_regressions_cli;
 #[path = "../get_no_fields.rs"]
 mod get_no_fields;
+#[path = "../graph_visit_cap.rs"]
+mod graph_visit_cap;
 #[path = "../guest_write_and_no_env.rs"]
 mod guest_write_and_no_env;
 #[path = "../hardening_write_safety.rs"]

@@ -2,7 +2,7 @@
 //! and queue outcomes.
 
 use crate::mcp::summary::ep_label;
-use crate::render::outline::skipped_files_note;
+use crate::render::outline::{graph_truncated_note, skipped_files_note};
 use crate::render::queue::{append_warnings_text, summarize_lease_scopes};
 use crate::render::schema::render_schema_text;
 use fes2_model::{
@@ -484,6 +484,7 @@ fn summarize_queue_ready(r: &QueueReadyOutcome) -> String {
     for item in &r.items {
         lines.push(format_queue_item_line(item));
     }
+    lines.extend(graph_truncated_note(r.graph_truncated));
     lines.extend(skipped_files_note(&r.skipped_files));
     lines.join("\n")
 }
