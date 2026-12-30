@@ -118,6 +118,8 @@ mod mcp_batch_get_and_lint_limit;
 mod mcp_complete_loop;
 #[path = "../mcp_error_hygiene.rs"]
 mod mcp_error_hygiene;
+#[path = "../mcp_http_transport.rs"]
+mod mcp_http_transport;
 #[path = "../mcp_read_only_and_feedback_guard.rs"]
 mod mcp_read_only_and_feedback_guard;
 #[path = "../mcp_validation_auth_skills.rs"]

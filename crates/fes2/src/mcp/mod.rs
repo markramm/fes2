@@ -3,6 +3,7 @@
 
 pub(crate) mod args;
 pub(crate) mod errors;
+pub(crate) mod json_rpc;
 pub(crate) mod queue_tools;
 pub(crate) mod read_builders;
 pub(crate) mod schemas;
@@ -14,6 +15,7 @@ pub(crate) mod write_tools;
 
 use crate::daemon::{event_for_request, DaemonEvent};
 use crate::mcp::errors::sanitize_mcp_error;
+use crate::mcp::json_rpc::{json_rpc_error, json_rpc_ok, negotiate_protocol_version};
 use crate::mcp::schemas::{
     is_known_mcp_tool, is_read_only_mcp_tool, read_only_tool_definitions, tool_definitions,
 };
@@ -34,6 +36,8 @@ pub enum McpServerMode {
 
 pub struct McpDispatchResult {
     pub response: Option<Value>,
+    /// What a single call changed. Not set for a batch, which can change several things; the
+    /// daemon announces each one as it runs.
     pub event: Option<DaemonEvent>,
 }
 
@@ -75,7 +79,7 @@ pub fn handle_mcp_message_with_mode<F>(
 where
     F: FnMut(Request) -> Result<Outcome, FesError>,
 {
-    let req: Value = match serde_json::from_str(raw) {
+    let payload: Value = match serde_json::from_str(raw) {
         Ok(v) => v,
         Err(err) => {
             return McpDispatchResult {
@@ -89,24 +93,27 @@ where
         }
     };
 
-    let id = req.get("id").cloned();
-    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
-    let params = req.get("params").cloned().unwrap_or(Value::Null);
+    json_rpc::dispatch_payload(cwd, payload, mode, exec)
+}
 
-    if id.is_none() || method.starts_with("notifications/") {
-        return McpDispatchResult {
-            response: None,
-            event: None,
-        };
-    }
-    let req_id = id.unwrap_or(Value::Null);
-
+/// Runs one JSON-RPC request, which always gets an answer.
+fn dispatch_request<F>(
+    cwd: &Path,
+    req_id: Value,
+    method: &str,
+    params: &Value,
+    mode: McpServerMode,
+    exec: &mut F,
+) -> McpDispatchResult
+where
+    F: FnMut(Request) -> Result<Outcome, FesError>,
+{
     match method {
         "initialize" => McpDispatchResult {
             response: Some(json_rpc_ok(
                 req_id,
                 json!({
-                    "protocolVersion": fes2_model::MCP_PROTOCOL_VERSION,
+                    "protocolVersion": negotiate_protocol_version(params),
                     "capabilities": { "tools": { "listChanged": false } },
                     "serverInfo": {
                         "name": "fes2",
@@ -130,7 +137,7 @@ where
                 event: None,
             }
         }
-        "tools/call" => dispatch_tool_call_with(cwd, req_id, &params, mode, exec),
+        "tools/call" => dispatch_tool_call_with(cwd, req_id, params, mode, exec),
         _ => McpDispatchResult {
             response: Some(json_rpc_error(
                 req_id,
@@ -147,7 +154,7 @@ fn dispatch_tool_call_with<F>(
     req_id: Value,
     params: &Value,
     mode: McpServerMode,
-    mut exec: F,
+    exec: &mut F,
 ) -> McpDispatchResult
 where
     F: FnMut(Request) -> Result<Outcome, FesError>,
@@ -180,7 +187,7 @@ where
     } else {
         build_mcp_request(name, &args, cwd).and_then(|req| match exec(req.clone()) {
             Ok(out) => Ok((req, out, Vec::new())),
-            Err(err) => retry_batch_get_per_item(req, err, &mut exec),
+            Err(err) => retry_batch_get_per_item(req, err, exec),
         })
     };
 
@@ -369,23 +376,4 @@ pub fn run_mcp_stdio(cwd: &Path, actor: &str, read_only: bool) -> i32 {
         }
     }
     0
-}
-
-fn json_rpc_ok(id: Value, result: Value) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": result
-    })
-}
-
-fn json_rpc_error(id: Value, code: i64, message: String) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "error": {
-            "code": code,
-            "message": message
-        }
-    })
 }
