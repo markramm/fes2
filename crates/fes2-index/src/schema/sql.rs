@@ -2,7 +2,7 @@
 //! index tables, turns on WAL mode, and attaches the lease database `leases.db` unless the caller
 //! asks to leave it closed.
 
-use crate::recover::{index_file_id, IndexFileId};
+use crate::recover::{index_file_id, lock_for_open, IndexFileId};
 use crate::schema::ddl::SCHEMA_DDL;
 use crate::schema::upgrade::{
     apply_legacy_schema_upgrades, ensure_lease_schema_upgraded, ensure_location_rtree_upgraded,
@@ -50,39 +50,17 @@ impl SqliteIndex {
         Self::open_with_lease_mode(db_path, false)
     }
 
-    /// Opens the index, and again if another process moved a damaged one aside meanwhile: SQLite
-    /// finds the `-wal` file by name, so the old database would write into the new one's log.
     fn open_with_lease_mode(db_path: &Path, open_leases: bool) -> Result<Self, FesError> {
-        const MAX_ATTEMPTS: usize = 5;
-        for _ in 0..MAX_ATTEMPTS {
-            let before = index_file_id(db_path);
-            let mut index = Self::open_file(db_path, open_leases)?;
-            index.file_id = index_file_id(db_path);
-            if before.is_none() || before == index.file_id {
-                return Ok(index);
-            }
+        if let Some(parent) = db_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| cache_dir_error(parent, &err))?;
         }
-        Err(FesError::new(
-            ErrorCode::IndexError,
-            format!(
-                "SQLite index '{}' was replaced each time it was opened",
-                db_path.display()
-            ),
-        ))
+        let _no_swap = lock_for_open(db_path);
+        let mut index = Self::open_file(db_path, open_leases)?;
+        index.file_id = index_file_id(db_path);
+        Ok(index)
     }
 
     fn open_file(db_path: &Path, open_leases: bool) -> Result<Self, FesError> {
-        if let Some(parent) = db_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|err| {
-                FesError::new(
-                    ErrorCode::IoError,
-                    format!("failed to create cache dir '{}': {err}", parent.display()),
-                )
-                .with_suggestion(
-                    "Set FES2_CACHE_DIR to a writable shared cache directory so all agents share one lease database.",
-                )
-            })?;
-        }
         let conn = Connection::open(db_path).map_err(|err| {
             FesError::new(
                 ErrorCode::IndexError,
@@ -243,6 +221,16 @@ impl SqliteIndex {
             let _ = lc.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         }
     }
+}
+
+fn cache_dir_error(dir: &Path, err: &std::io::Error) -> FesError {
+    FesError::new(
+        ErrorCode::IoError,
+        format!("failed to create cache dir '{}': {err}", dir.display()),
+    )
+    .with_suggestion(
+        "Set FES2_CACHE_DIR to a writable shared cache directory so all agents share one lease database.",
+    )
 }
 
 fn is_sqlite_busy(err: &rusqlite::Error) -> bool {

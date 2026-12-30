@@ -78,10 +78,29 @@ fn junk(db: &Path) {
     std::fs::write(db, b"junk".repeat(4000)).unwrap();
 }
 
+/// Overwrites every page after the first.
+fn damage_pages(db: &Path) {
+    let mut bytes = std::fs::read(db).unwrap();
+    bytes[4096..].fill(0xA5);
+    std::fs::write(db, bytes).unwrap();
+}
+
 #[test]
 fn processes_that_find_the_damage_together_move_it_aside_once() {
     let fx = Fixture::new();
     junk(&fx.db());
+    query_at_once(&fx);
+    assert_eq!(fx.moved(), 1);
+
+    // Still a database, so SQLite keeps `-wal` and `-shm` files that come and go during the move.
+    for round in 2..12 {
+        damage_pages(&fx.db());
+        query_at_once(&fx);
+        assert_eq!(fx.moved(), round);
+    }
+}
+
+fn query_at_once(fx: &Fixture) {
     std::thread::scope(|s| {
         let runs: Vec<_> = (0..8)
             .map(|_| s.spawn(|| hits(fx.engine().execute(query()).unwrap())))
@@ -90,7 +109,6 @@ fn processes_that_find_the_damage_together_move_it_aside_once() {
             assert_eq!(run.join().unwrap(), 1);
         }
     });
-    assert_eq!(fx.moved(), 1);
 }
 
 // Windows does not let a file be moved while a session holds it open.

@@ -60,10 +60,7 @@ pub(crate) fn set_aside_or(
         // Windows has no file identity to compare, and trying a read once more does no harm.
         Ok(None) if cfg!(windows) || index_file_id(&ctx.cache_db_path) != seen => Ok(()),
         Ok(None) => Err(err),
-        Err(move_err) => Err(err.with_suggestion(format!(
-            "The index database is damaged and could not be moved aside ({}). Stop other processes that use it, such as `fes serve` or `fes mcp`, and run the command again.",
-            move_err.message
-        ))),
+        Err(cause) => Err(err.with_suggestion(cause.message)),
     }
 }
 
@@ -73,8 +70,10 @@ pub(crate) fn after_failed_write(ctx: &LibraryContext, err: FesError) -> FesErro
     if err.code != ErrorCode::IndexError {
         return err;
     }
-    let Ok(Some(moved)) = set_aside_damaged_index(&ctx.cache_db_path) else {
-        return err;
+    let moved = match set_aside_damaged_index(&ctx.cache_db_path) {
+        Ok(Some(moved)) => moved,
+        Ok(None) => return err,
+        Err(cause) => return err.with_suggestion(cause.message),
     };
     warn_moved(ctx, &moved);
     err.with_suggestion(

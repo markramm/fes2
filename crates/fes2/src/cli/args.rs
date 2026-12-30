@@ -419,8 +419,8 @@ pub enum Commands {
 
     /// Run an incremental synchronization of the derived SQLite WAL index
     ///
-    /// A damaged index is moved aside and rebuilt from the files, with a warning, by this or any
-    /// other command that uses it. To rebuild a sound one from scratch, stop `fes serve` and
+    /// When this or any other command reads a damaged part of the index, it moves the index aside,
+    /// rebuilds it from the files and warns. To rebuild a sound one from scratch, stop `fes serve` and
     /// `fes mcp`, delete the `cache_db_path` file that `fes health` prints, and run `fes sync`.
     Sync {
         /// Optional knowledge base name

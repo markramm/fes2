@@ -8,7 +8,8 @@ use crate::SqliteIndex;
 use chrono::Utc;
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::{Connection, OpenFlags};
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -68,33 +69,66 @@ impl SqliteIndex {
 
 /// Moves the index at `db_path` aside if it is damaged. Returns `None`, and changes nothing, if
 /// it is not: also when another process has just replaced it, since the check runs under a lock.
+/// The message of an error is a full sentence for the user.
 pub fn set_aside_damaged_index(db_path: &Path) -> Result<Option<MovedIndex>, FesError> {
-    let lock_path = with_suffix(db_path, ".recover.lock");
-    let lock = OpenOptions::new()
+    let lock_path = swap_lock_path(db_path);
+    let _lock = open_lock_file(&lock_path)
+        .and_then(|file| file.lock().map(|()| file))
+        .map_err(|err| {
+            io_error(
+                "Could not check the index database for damage: failed locking",
+                &lock_path,
+                &err,
+            )
+        })?;
+    let Some(damaged) = inspect_damage(db_path) else {
+        return Ok(None);
+    };
+    let had_change_log = has_rows(&damaged, "idx_change");
+    let had_embeddings = has_rows(&damaged, "idx_vec_chunk");
+    // A process that closes the database last deletes `-wal` by name, which after the move is the
+    // new database's. This connection, open until then, keeps every other from being the last.
+    let kept_open = if cfg!(windows) {
+        drop(damaged);
+        None
+    } else {
+        Some(damaged)
+    };
+    let moved_to = move_aside(db_path)?;
+    drop(kept_open);
+    Ok(Some(MovedIndex {
+        moved_to,
+        had_change_log,
+        had_embeddings,
+    }))
+}
+
+/// Held while a database is opened and first read, so that none is moved between the two: SQLite
+/// finds `-wal` and `-shm` by name, and the old database would share the new one's. `None` where
+/// the lock cannot be had, such as in a read-only directory; the open goes ahead without it.
+pub(crate) fn lock_for_open(db_path: &Path) -> Option<File> {
+    let file = open_lock_file(&swap_lock_path(db_path)).ok()?;
+    file.lock_shared().ok()?;
+    Some(file)
+}
+
+/// One lock for every index in the cache directory, so that `fes cache gc` has none to clean up.
+fn swap_lock_path(db_path: &Path) -> PathBuf {
+    db_path.with_file_name("index-swap.lock")
+}
+
+fn open_lock_file(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new()
         .create(true)
         .read(true)
         .write(true)
         .truncate(false)
-        .open(&lock_path)
-        .map_err(|err| io_error("failed opening lock file", &lock_path, &err))?;
-    lock.lock()
-        .map_err(|err| io_error("failed locking", &lock_path, &err))?;
-    let result = match inspect_damage(db_path) {
-        Some((had_change_log, had_embeddings)) => move_aside(db_path).map(|moved_to| {
-            Some(MovedIndex {
-                moved_to,
-                had_change_log,
-                had_embeddings,
-            })
-        }),
-        None => Ok(None),
-    };
-    let _ = lock.unlock();
-    result
+        .open(path)
 }
 
-/// `None` when the database is sound, or when something other than damage stops the check.
-fn inspect_damage(db_path: &Path) -> Option<(Option<bool>, Option<bool>)> {
+/// A connection to the database if it is damaged. `None` when it is sound, or when something
+/// other than damage stops the check.
+fn inspect_damage(db_path: &Path) -> Option<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(db_path, flags).ok()?;
     let verdict = conn
@@ -104,12 +138,7 @@ fn inspect_damage(db_path: &Path) -> Option<(Option<bool>, Option<bool>)> {
         Ok(text) => text != "ok",
         Err(err) => is_damage(&err),
     };
-    damaged.then(|| {
-        (
-            has_rows(&conn, "idx_change"),
-            has_rows(&conn, "idx_vec_chunk"),
-        )
-    })
+    damaged.then_some(conn)
 }
 
 fn is_damage(err: &rusqlite::Error) -> bool {
@@ -126,8 +155,8 @@ fn has_rows(conn: &Connection, table: &str) -> Option<bool> {
     .ok()
 }
 
-/// Companions go first: a process that opened the path between the two steps would otherwise have
-/// the log of its new database taken away.
+/// Companions go first, so that a move cut short leaves the damaged database in place for the next
+/// command to find.
 fn move_aside(db_path: &Path) -> Result<PathBuf, FesError> {
     let stamp = Utc::now().format("%Y%m%dT%H%M%S%3fZ");
     let mut target = with_suffix(db_path, &format!(".damaged-{stamp}"));
@@ -144,10 +173,18 @@ fn move_aside(db_path: &Path) -> Result<PathBuf, FesError> {
         .chain([(db_path.to_path_buf(), target.clone())]);
     for (from, to) in files {
         if let Err(err) = rename_patiently(&from, &to) {
+            // The last process to close a database deletes its companions.
+            if from != db_path && err.kind() == ErrorKind::NotFound {
+                continue;
+            }
             for (from, to) in moved.iter().rev() {
                 let _ = std::fs::rename(to, from);
             }
-            return Err(io_error("failed moving aside", &from, &err));
+            return Err(io_error(
+                "The index database is damaged, and FeS2 could not move it aside. Stop other processes that use it, such as `fes serve` or `fes mcp`, and run the command again. Failed moving",
+                &from,
+                &err,
+            ));
         }
         moved.push((from, to));
     }
@@ -157,8 +194,9 @@ fn move_aside(db_path: &Path) -> Result<PathBuf, FesError> {
 fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
     let attempts = if cfg!(windows) { MOVE_ATTEMPTS } else { 1 };
     for _ in 1..attempts {
-        if std::fs::rename(from, to).is_ok() {
-            return Ok(());
+        match std::fs::rename(from, to) {
+            Err(err) if err.kind() != ErrorKind::NotFound => {}
+            done => return done,
         }
         std::thread::sleep(MOVE_RETRY);
     }
@@ -176,4 +214,24 @@ fn io_error(what: &str, path: &Path, err: &std::io::Error) -> FesError {
         ErrorCode::IoError,
         format!("{what} '{}': {err}", path.display()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::set_aside_damaged_index;
+    use crate::SqliteIndex;
+
+    #[test]
+    fn a_sound_index_is_never_called_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("i.db");
+        let index = SqliteIndex::open(&db).unwrap();
+        assert_eq!(set_aside_damaged_index(&db).unwrap(), None);
+        drop(index);
+        std::fs::remove_file(dir.path().join("index-swap.lock")).unwrap();
+        std::fs::create_dir(dir.path().join("index-swap.lock")).unwrap();
+        let err = set_aside_damaged_index(&db).unwrap_err();
+        assert!(!err.message.contains("is damaged"), "{err}");
+        assert!(db.is_file());
+    }
 }

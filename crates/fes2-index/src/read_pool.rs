@@ -1,7 +1,7 @@
 //! A bounded pool of read-only index connections, so that reads on several threads run in parallel
 //! and do not wait for the writer.
 
-use crate::recover::{index_file_id, IndexFileId};
+use crate::recover::{index_file_id, lock_for_open, IndexFileId};
 use crate::schema::sql::{LeaseStore, SqliteIndex};
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::{Connection, OpenFlags};
@@ -53,6 +53,7 @@ impl SqliteIndex {
     /// Opens a read-only SQLite WAL reader connection (`SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`)
     /// with `PRAGMA busy_timeout = 5000` and `PRAGMA query_only = ON`.
     pub fn open_read_only(db_path: &Path) -> Result<Self, FesError> {
+        let _no_swap = lock_for_open(db_path);
         let file_id = index_file_id(db_path);
         let conn = open_read_only_conn(db_path, "index")?;
         crate::schema::upgrade::check_readable_index_schema_version(&conn)?;
