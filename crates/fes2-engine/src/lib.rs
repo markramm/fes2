@@ -78,7 +78,8 @@ pub use undo_log::{blake3_hex, read_regular_file_nofollow, LeftBehindItem, UndoE
 
 use fes2_index::{SqliteIndex, SqliteReadPool};
 use fes2_model::{FesError, Outcome, Principal, Request};
-use library::cache::{sync_all_kbs, sync_specific_kbs};
+use library::cache::SyncBatchResult;
+use library::recover::{after_failed_write, open_synced, repeatable, set_aside_or};
 use session::dispatch::build_semantic_ctx;
 use session::scope::extract_scoped_kbs;
 use std::path::{Path, PathBuf};
@@ -173,8 +174,8 @@ impl Engine {
     }
 
     fn open_session_with_ctx(&self, mut ctx: LibraryContext) -> Result<EngineSession, FesError> {
-        let mut index = SqliteIndex::open(&ctx.cache_db_path)?;
-        sync_all_kbs(&mut ctx, &mut index)?;
+        let kbs = ctx.kb_names();
+        let (index, _) = open_synced(&mut ctx, &kbs, true)?;
         let shared_ctx = Arc::new(RwLock::new(Arc::new(ctx.clone())));
         Ok(EngineSession {
             ctx,
@@ -337,11 +338,7 @@ impl Engine {
             self.cache_dir_override.as_deref(),
             self.explicit_cwd,
         )?;
-        let mut index = if session::dispatch::request_needs_leases(&request) {
-            SqliteIndex::open(&ctx.cache_db_path)?
-        } else {
-            SqliteIndex::open_without_leases(&ctx.cache_db_path)?
-        };
+        let with_leases = session::dispatch::request_needs_leases(&request);
         let allowed_kbs: Vec<String> = {
             let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
             match extract_scoped_kbs(&request) {
@@ -352,8 +349,33 @@ impl Engine {
                 None => scoped.read_scope().kbs(),
             }
         };
-        let sync_res = sync_specific_kbs(&mut ctx, &mut index, &allowed_kbs)?;
-        let scoped = ScopedLibrary::new(&ctx, principal, self.authorizer.as_ref());
+        let again = repeatable(&request);
+        let (index, synced) = open_synced(&mut ctx, &allowed_kbs, with_leases)?;
+        let seen = index.file_id();
+        match (
+            self.dispatch_once(principal, &ctx, index, synced, request),
+            again,
+        ) {
+            (Err(err), Some(request)) => {
+                set_aside_or(&ctx, seen, err)?;
+                let (index, synced) = open_synced(&mut ctx, &allowed_kbs, with_leases)?;
+                self.dispatch_once(principal, &ctx, index, synced, request)
+            }
+            (Err(err), None) => Err(after_failed_write(&ctx, seen, err)),
+            (ok, _) => ok,
+        }
+    }
+
+    /// Runs `request` on an index already synced, and closes the index.
+    fn dispatch_once(
+        &self,
+        principal: &Principal,
+        ctx: &LibraryContext,
+        mut index: SqliteIndex,
+        synced: SyncBatchResult,
+        request: Request,
+    ) -> Result<Outcome, FesError> {
+        let scoped = ScopedLibrary::new(ctx, principal, self.authorizer.as_ref());
         let sem = build_semantic_ctx(
             #[cfg(feature = "semantic")]
             self.embedder.as_deref(),
@@ -361,14 +383,14 @@ impl Engine {
             self.reranker.as_deref(),
         );
         changes::record::dispatch_recording_changes(
-            &ctx,
+            ctx,
             &scoped,
             &mut index,
             request,
             &SyncDispatchMeta {
-                files_indexed: sync_res.files_indexed,
-                files_removed: sync_res.files_removed,
-                warnings: sync_res.warnings,
+                files_indexed: synced.files_indexed,
+                files_removed: synced.files_removed,
+                warnings: synced.warnings,
                 already_synced: true,
                 semantic: &sem,
             },
@@ -453,7 +475,7 @@ impl EngineSession {
         for name in &kb_names {
             self.ctx.refresh_kb_schema(name);
         }
-        let res = sync_all_kbs(&mut self.ctx, &mut self.index)?;
+        let res = self.sync_index(&kb_names)?;
         self.publish_ctx_snapshot();
         Ok((res.files_indexed, res.files_removed))
     }
@@ -463,7 +485,7 @@ impl EngineSession {
         for name in &kb_names {
             self.ctx.refresh_kb_schema(name);
         }
-        let res = sync_all_kbs(&mut self.ctx, &mut self.index)?;
+        let res = self.sync_index(&kb_names)?;
         self.publish_ctx_snapshot();
         Ok(res.per_kb)
     }
@@ -474,7 +496,7 @@ impl EngineSession {
         for name in kb_names {
             self.ctx.refresh_kb_schema(name);
         }
-        let res = sync_specific_kbs(&mut self.ctx, &mut self.index, kb_names)?;
+        let res = self.sync_index(kb_names)?;
         self.publish_ctx_snapshot();
         Ok(res.per_kb)
     }
@@ -521,7 +543,7 @@ impl EngineSession {
                 None => scoped.read_scope().kbs(),
             }
         };
-        let res = sync_specific_kbs(&mut self.ctx, &mut self.index, &allowed_kbs)?;
+        let res = self.sync_index(&allowed_kbs)?;
         self.publish_ctx_snapshot();
         Ok(res.per_kb)
     }

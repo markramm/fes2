@@ -4,6 +4,7 @@
 //! events use; [`dispatch_recording_changes`] runs a request and logs that change under the
 //! caller's name, after any change sync found on disk that the request did not make.
 
+use crate::library::recover::{after_failed_write, repeatable, set_aside_or};
 use crate::session::dispatch::{build_semantic_ctx, dispatch_with_index, is_read_only_request};
 use crate::sync::SyncDispatchMeta;
 use crate::{EngineSession, LibraryContext, ScopedLibrary};
@@ -273,6 +274,26 @@ impl EngineSession {
         request: Request,
     ) -> Result<(Outcome, Option<(u64, u64)>), FesError> {
         fes2_model::param_bounds::validate_request_params(&request)?;
+        if self.index.is_replaced(&self.ctx.cache_db_path) {
+            self.reopen_index()?;
+        }
+        let again = repeatable(&request);
+        match (self.dispatch_once(principal, request), again) {
+            (Err(err), Some(request)) => {
+                set_aside_or(&self.ctx, self.index.file_id(), err)?;
+                self.reopen_index()?;
+                self.dispatch_once(principal, request)
+            }
+            (Err(err), None) => Err(after_failed_write(&self.ctx, self.index.file_id(), err)),
+            (ok, _) => ok,
+        }
+    }
+
+    fn dispatch_once(
+        &mut self,
+        principal: &Principal,
+        request: Request,
+    ) -> Result<(Outcome, Option<(u64, u64)>), FesError> {
         let scoped = ScopedLibrary::new(&self.ctx, principal, self.authorizer.as_ref());
         let sem = build_semantic_ctx(
             #[cfg(feature = "semantic")]
