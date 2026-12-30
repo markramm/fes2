@@ -172,10 +172,15 @@ fn lint_broken_link_classifies_targets_and_rolls_up_before_limit() {
     );
     assert_eq!(unqual_wl.target_kb.as_deref(), Some("beta"));
     assert_eq!(unqual_wl.candidate_kbs, vec!["beta"]);
-    assert!(unqual_wl
-        .hint
-        .as_deref()
-        .is_some_and(|h| h.contains("[[beta:beta-only]]") && h.contains("qualify-cross-kb-links")));
+    assert_eq!(
+        unqual_wl.hint.as_deref(),
+        Some("qualify as [[beta:beta-only]]")
+    );
+    // An installed binary comes without the source checkout's `scripts/`.
+    for finding in &full.findings {
+        let hint = finding.hint.as_deref().unwrap_or_default();
+        assert!(!hint.contains("scripts/"), "{hint}");
+    }
 
     let ambig = full
         .findings
