@@ -84,8 +84,8 @@ jobs:
             echo "after=$after" >&2
             exit 1
           fi
-      # From outside, through the adapter any other tool would write. L0+ follows once the adapter
-      # answers `pin` (kb/backlog/conformance-adapter-answers-pin.md).
+      # From outside, through the adapter any other tool would write. L0+ follows once `fes`
+      # passes its pin cases (causes: kb/backlog/conformance-adapter-answers-pin.md).
       - name: Grade fes against the shared KB format conformance suite (L0)
         shell: bash
         run: |
