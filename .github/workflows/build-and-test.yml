@@ -84,8 +84,8 @@ jobs:
             echo "after=$after" >&2
             exit 1
           fi
-      # From outside, through the adapter any other tool would write. L0+ follows once the adapter
-      # answers `pin` (kb/backlog/conformance-adapter-answers-pin.md).
+      # From outside, through the adapter any other tool would write. L0+ follows once `fes`
+      # passes its pin cases (causes: kb/backlog/conformance-adapter-answers-pin.md).
       - name: Grade fes against the shared KB format conformance suite (L0)
         shell: bash
         run: |
@@ -97,6 +97,8 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then FES2_CONFORMANCE_CLI="target/debug/fes.exe"; fi
           target/debug/fes2-conformance --suite tests/conformance/pyrite --no-known-gaps \
             --adapter "$PY -X utf8 scripts/conformance-adapter.py" --level L0
+          # The pins that pass today. The hygiene job has no `fes`, so it skips these tests.
+          "$PY" -X utf8 -m unittest -v scripts.tests.test_pyrite_conformance_sync.AdapterPinTests
       - name: Lint dogfooded project KB via built fes binary
         run: cargo run --locked -p fes2 --bin fes -- -C kb lint --format text
       - name: Run executable documentation tests
