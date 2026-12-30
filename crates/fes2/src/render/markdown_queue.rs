@@ -1,7 +1,7 @@
 //! Markdown output for queue and lease outcomes.
 
 use crate::render::markdown::esc_cell;
-use crate::render::outline::skipped_files_note;
+use crate::render::outline::{graph_truncated_note, skipped_files_note};
 use crate::render::queue::format_epoch_ns_utc_date;
 use crate::render::queue::summarize_lease_scopes;
 use crate::render::sanitize::sanitize_terminal_inline as s_in;
@@ -78,7 +78,11 @@ pub(crate) fn render_queue_ready_markdown(r: &QueueReadyOutcome) -> String {
         ),
         String::new(),
     ];
-    if let Some(note) = skipped_files_note(&r.skipped_files) {
+    let notes = [
+        graph_truncated_note(r.graph_truncated),
+        skipped_files_note(&r.skipped_files),
+    ];
+    for note in notes.into_iter().flatten() {
         lines.push(format!("- {note}"));
         lines.push(String::new());
     }

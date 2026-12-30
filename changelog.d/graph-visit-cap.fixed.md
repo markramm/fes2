@@ -1,0 +1,1 @@
+A `graph.*` filter whose walk stops at the 50,000-entry visit cap now says so: `query`, `tags` and `queue ready` set `graph_truncated: true` in JSON, MCP and HTTP replies, and print a note in text, Markdown and agent output. Before, the partial result looked complete.
