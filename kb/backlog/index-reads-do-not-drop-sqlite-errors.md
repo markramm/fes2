@@ -6,8 +6,8 @@ summary: "On a damaged index, lint can report checked=0 errors=0 and exit 0."
 effort: M
 kind: bug
 priority: high
-rank: 0
-status: proposed
+rank: 2
+status: accepted
 ---
 
 # An index read that fails is an error, not a shorter answer
