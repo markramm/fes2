@@ -25,6 +25,7 @@ pub(crate) struct FullOutcomeParts {
     pub has_unembedded: bool,
     pub has_any_embedded: bool,
     pub effective_min_score: Option<String>,
+    pub graph_truncated: bool,
 }
 
 pub(crate) fn build_full_query_outcome(
@@ -66,6 +67,7 @@ pub(crate) fn build_full_query_outcome(
         filters_applied: tr.filters_applied,
         filters_dropped: tr.filters_dropped,
         truncated_by: tr.truncated_by,
+        graph_truncated: parts.graph_truncated,
         body_truncated_by_model,
     }
 }
@@ -402,6 +404,7 @@ pub(crate) fn empty_query_outcome(
         filters_applied: tr.filters_applied,
         filters_dropped: tr.filters_dropped,
         truncated_by: tr.truncated_by,
+        graph_truncated: false,
         body_truncated_by_model: false,
     }
 }

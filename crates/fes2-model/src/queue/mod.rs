@@ -353,6 +353,9 @@ pub struct QueueReadyOutcome {
     /// `<kb>:<path>` of each entry file left out because it could not be parsed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_files: Vec<String>,
+    /// A `graph.*` walk stopped at its visit cap, so entries may be missing (or, with `!=`, extra).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub graph_truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
