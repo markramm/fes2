@@ -16,7 +16,7 @@ Answers [[spike-drive-fes2-as-an-engine-from-outside]]. The two Pyrite decisions
 
 ## Answer
 
-- **Could Pyrite run on FeS2 through public surfaces alone?** For a single trusted user, mostly: reading, searching, writing with a conflict check, and ledgers all work. For many users, no: FeS2 has no way to be told what a caller may do.
+- **Could Pyrite run on FeS2 through public surfaces alone?** For a single trusted user, mostly: reading, searching, writing with a conflict check, and ledgers all work. For many users, only clumsily: a request cannot say what its caller may do, so a host needs a separate FeS2 library, and a daemon, for each set of rights.
 - **Which surface?** The Unix socket of `fes serve`. It is the fastest, keeps value types, and lets the host name who is acting on each call. HTTP is the fallback where there is no Unix socket.
 - **What is missing most?** Three things: the caller's grants on a call, an answer that tells an unreadable entry from a missing one, and changing an entry's id.
 - **In-process bindings?** Not worth a spike now. See the end.
@@ -30,8 +30,8 @@ Answers [[spike-drive-fes2-as-an-engine-from-outside]]. The two Pyrite decisions
 | Operation | FeS2 | Result |
 |---|---|---|
 | Read one entry | `get` | Works. Parsed fields, body, and hashes of the file, frontmatter and body |
-| The file's raw text in a read | none | Missing. ADR-0057's `Loaded` has it. A host can compare by `content_hash` instead |
-| Read many | `get_many` | Differs. One missing id fails the whole RPC call with `NOT_FOUND`. `fes get a b` prints the entries it found and exits 1; `fes batch` fails the step |
+| The file's raw text | `GET /api/v2/assets/<kb>/<path>` | Differs. HTTP only, by path, and separate from `get`. It also returns a file that cannot be parsed. ADR-0057's `Loaded` has the text in the read |
+| Read many | `get_many` | Differs. One missing id fails the whole RPC call with `NOT_FOUND`. `fes get a b` prints the entries it found and exits 1; `fes batch` fails the step. Separate `get` requests in one HTTP batch are answered one by one |
 | Read an unreadable entry | `get` | Missing. Answers `NOT_FOUND`, as for an entry that does not exist |
 | Scan a KB | `query` with `limit` and `offset`, then `get_many` | Differs. Two steps, because a hit has no body. Unreadable files are listed in `skipped_files` by path, with no id and no reason |
 | Why a file is unreadable | `lint` | Works. Names the rule, line and column |
@@ -45,7 +45,7 @@ Answers [[spike-drive-fes2-as-an-engine-from-outside]]. The two Pyrite decisions
 | A write with no expected hash | `patch`, `delete` | Differs. `delete` refuses it; a field `patch` accepts it. ADR-0057 always compares |
 | Write to an unreadable entry | `patch` | Refused and untouched, but as `NOT_FOUND` |
 | Move to another path | `move` | Works |
-| Change an id | none | Missing. `patch` with `id` changes the file, but links to the old id break. PR #91 (open) refuses it |
+| Change an id | none | Missing for an entry that states its `id`. `patch` with `id` changes the file, but links to the old id break. PR #91 (open) refuses it |
 | Delete | `delete` | Works |
 
 ### Index
@@ -55,11 +55,11 @@ Answers [[spike-drive-fes2-as-an-engine-from-outside]]. The two Pyrite decisions
 | Text, field, tag and date filters; paging; counts by type and tag | `query` | Works |
 | Semantic search | `sync` with `embed`, then `query` | Works, with vectors FeS2 computes (tried with the test embedder). A host cannot store its own vectors |
 | Backlinks and outlinks | `neighbors` | Works |
-| Limit a read to some KBs | `kbs` on `query` | Works for `query`. Missing for `neighbors`: a backlink from a KB the caller may not read is returned |
+| Limit a read to some KBs | `kbs` on `query` | Works for `query`. Missing for `neighbors`: a backlink from a KB the caller may not read is returned, unless the library leaves that KB out |
 | Which KBs hold an id | `query` with `id=` | Works |
 | Find an id in another letter case | `get` | Differs. The refusal is `NOT_FOUND`, with the right id in `did_you_mean` |
 | Entries with no links | none | Missing |
-| Entries in a folder | `query` with `path>=sub/` and `path<sub0` | Works, as a range: `0` is the character after `/`. There is no prefix filter |
+| Entries in a folder | `query` with `path>=sub/` and `path<sub0` | Works, as a range: `0` is the character after `/`. There is no prefix filter, and a folder named with digits needs another upper bound: [[a-text-range-works-when-its-bound-looks-like-a-number]] |
 | Sync, health | `sync`, `health` | Works. `health` returns an absolute path, which ADR-0058 does not allow to cross |
 | An outside edit is seen | every read | The CLI and batch see it on the next query. The daemon missed it on the first query and had it within a second. `get` through the daemon saw it at once |
 | Learn what changed | `changes` with a cursor | Works. Not in the ADRs, but a host needs it |
@@ -71,7 +71,7 @@ Not run: most-linked entries, edge-type endpoints, edges between two entries, ob
 | Operation | FeS2 | Result |
 |---|---|---|
 | Append a record, read a ledger | `meta_append`, `meta_list` | Works |
-| Record a declared field's value and read it rebuilt | `meta_append` with `data`, `get` with `with_meta_fields` | Works over RPC, if the host builds `data` as `docs/meta-format.md` says. Missing on the CLI: `fes meta log` has no `--data` |
+| Record a declared field's value and read it rebuilt | `meta_append` with `data`, `get` with `with_meta_fields` | Works over RPC, if the host builds `data` as `docs/meta-format.md` says. The CLI has no command for one record: `fes meta log` has no `--data`. `fes migrate` moves declared values for a whole KB (not run here) |
 | A record whose value has changed is reported stale | `meta_list` | Works. `stale_anchors` went from 0 to 1 after the edit |
 | Claim an entry | `queue_claim` | Differs. A second worker is refused with `LEASE_HELD`, but by default the claim is a lease in FeS2's cache and the file does not change. Pyrite writes it to the file. FeS2 has a `durable` option for that (not run) |
 | Hold the lock across calls | none | Missing as an operation. A host that locks `.kb/.write.lock` itself does make FeS2 writes wait |
@@ -81,8 +81,9 @@ Not run: most-linked entries, edge-type endpoints, edges between two entries, ob
 
 | Operation | FeS2 | Result |
 |---|---|---|
-| Who is acting | `principal.actor` on the socket, `FES2_ACTOR` for the CLI | Works on the socket per call, and on the CLI per process. Differs over HTTP: always the token's name, `http-token` |
-| Grants per KB | none | Missing. HTTP refuses the extra field. **The socket ignores it and does the write** |
+| Who is acting | `principal.actor` on the socket, `FES2_ACTOR` for the CLI | Works on the socket per call, and on the CLI per process. Differs over HTTP: the change log always has the token's name, `http-token`. A ledger record can name its `author` |
+| Grants per KB, on a call | none | Missing. HTTP refuses the extra field. **The socket ignores it and does the write** |
+| Grants per KB, fixed for a connection | a library file listing only the allowed KBs, `read_only` where needed | Differs. Enforced for reads, backlinks and writes. It needs one trusted library file per set of rights, plus a daemon for each on HTTP or the socket, and knows only read and write |
 | Reach (local or network) | none | Missing. The socket treats every caller as local, whatever `auth_mode` says. Both daemon transports refuse host-level work such as `init` |
 | Landing (which change set a write goes to) | none | Missing. A host would run one daemon per Git worktree (not tried) |
 | Read-only KB | `read_only` in `kb.yaml` | Works. `PERMISSION_DENIED` whoever calls |
@@ -139,12 +140,12 @@ scripts/heavy_lock -- python3 benches/host-engine-spike/host_engine.py time --fe
 
 **Missing operations, most important first:**
 
-1. The caller's grants on each request, applied to reads, graph reads and writes: [[a-host-sends-its-callers-grants-with-a-request]]. Until then, the socket should refuse fields it does not know: [[the-socket-refuses-unknown-envelope-fields]].
+1. The caller's grants on each request, applied to reads, graph reads and writes: [[a-host-sends-its-callers-grants-with-a-request]]. A host with only a few sets of rights can start with a library for each. Until then, the socket should refuse fields it does not know: [[the-socket-refuses-unknown-envelope-fields]].
 2. An unreadable entry reported as unreadable: [[an-unreadable-entry-is-not-a-missing-one]], partly done in PR #91.
 3. Changing an entry's id, with links and ledger: [[change-an-entry-id-and-the-links-to-it]].
 
 Smaller: [[get-many-returns-the-entries-it-found]], [[query-selects-entries-with-no-links]], [[the-daemon-answers-new-connections-without-a-delay]] and [[fes-batch-takes-requests-as-json]].
 
-Not proposed: raw text in a read, a lock held across calls, vectors from the host, and landing. A host can do without the first two by using hashes, and nothing yet asks for the other two.
+Not proposed: raw text in `get`, a lock held across calls, vectors from the host, and landing. A host can do without the first two by using hashes, and nothing yet asks for the other two.
 
 **In-process bindings do not look worth a spike now.** On the socket a whole read takes 0.4 ms, so bindings could save at most that. A write takes 39 to 50 ms at this size, and since a read costs 0.4 ms over the same connection, nearly all of that is inside the engine. Bindings would not change that. They would also tie the host to one build of FeS2, while ADR-0058 says the interface may not assume a shared process. Look again if a host needs thousands of small reads in a row that `get_many` cannot group.

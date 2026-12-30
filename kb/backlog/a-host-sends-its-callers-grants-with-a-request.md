@@ -19,7 +19,9 @@ tags:
 
 ## Problem
 
-Found in [[spike-drive-fes2-as-an-engine-from-outside]]. A program with many users decides who may do what, then calls FeS2. It has no way to pass that decision on. `query` can be limited with `kbs`, but `neighbors` cannot: it returns a backlink from a KB the user may not read. Over HTTP the host cannot name the user either; every write is recorded as `http-token`.
+Found in [[spike-drive-fes2-as-an-engine-from-outside]]. A program with many users decides who may do what, then calls FeS2. It cannot pass that decision on with a request. `query` can be limited with `kbs`, but `neighbors` cannot: it returns a backlink from a KB the user may not read. Over HTTP the host cannot name the user either: the change log records every write as `http-token`.
+
+Today's way round is a trusted library file per set of rights that lists only the allowed KBs, some `read_only`, with a daemon for each. It is enforced, but does not suit rights that differ per user, and knows only read and write.
 
 Pyrite's proposed ADR-0059 sends four things on each call: where it came from, who is acting, which verbs are allowed on which KBs, and where writes land.
 

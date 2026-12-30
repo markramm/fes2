@@ -519,6 +519,16 @@ def _folder(w, t):
                     (("exact", same), ("prefix_as_range", below)))
 
 
+@check("index: list a folder whose name is a number (2024/), as a range")
+def _year_folder(w, t):
+    (w.alpha / "2024").mkdir()
+    w.file("2024/year")
+    time.sleep(1 if w.daemon else 0)
+    out = [t.call("query", kbs=["alpha"], where=["path>=2024/", f"path<{end}"]).result["total"]
+           for end in ("20240", "2024/\U0010ffff")]
+    return f"found with 20240: {out[0]}, with U+10FFFF: {out[1]}"
+
+
 @check("index: date range")
 def _dates(w, t):
     r = t.call("query", kbs=["alpha"], since="2020-01-01", until="2020-12-31")
@@ -645,6 +655,47 @@ def _narrow(w, t):
         return "no argument for it"
     wrote = "ungranted" in text_of(w, "river")
     return f"{'ok' if out['ok'] else out['error']['code']} grants_ignored_and_written={wrote}"
+
+
+@check("caller: a second library that lists only alpha, read-only")
+def _narrow_library(w, t):
+    # Today's way to limit a caller: one library file per set of rights, trusted once.
+    ws = w.root / "narrow"
+    ws.mkdir()
+    toml = ws / ".fes2-library.toml"
+    toml.write_text(f'library = "narrow"\n[kbs]\nalpha = {{ path = "{w.alpha}", read_only = true }}\n')
+    subprocess.run([w.fes, "library", "trust", str(toml)], cwd=ws, env=w.env, check=True,
+                   capture_output=True)
+    side = World.__new__(World)
+    side.root, side.env, side.ws, side.fes, side.transport = w.root, w.env, ws, w.fes, w.transport
+    side.daemon = None
+    if w.daemon:
+        w.daemon.sock.rename(w.root / "s-main")  # the second daemon uses the same socket name
+    t2 = side.connect()
+    try:
+        kbs = sorted({e["kb"] for e in
+                      t2.call("neighbors", id="alpha:river", direction="in").result["edges"]})
+        other = t2.call("get", id="beta:b1").code
+        write = t2.call("patch", id="alpha:river",
+                        ops=[{"Set": {"field": "code", "value": "z"}}]).code
+    finally:
+        t2.close()
+        if side.daemon:
+            side.daemon.close()
+    return f"backlinks_from={kbs} get_beta={other} write={write}"
+
+
+@check("HTTP only: raw file text; a ledger author named by the host; reads one by one in a batch")
+def _http_only(w, t):
+    if t.name != "http":
+        return "not tried"
+    raw = [t.raw("GET", f"/api/v2/assets/alpha/{n}.md")[1].decode() == text_of(w, n)
+           for n in ("river", "broken")]
+    t.call("meta_append", id="alpha:linker", kind="comment", note="n", author="user-9")
+    author = t.call("meta_list", id="alpha:linker").result["records"][-1]["record"]["author"]
+    items = [rpc_request("get", {"id": f"alpha:{n}"}) for n in ("river", "absent")]
+    many = json.loads(t.raw("POST", "/api/v2/rpc/batch", items)[1])
+    return f"raw_equal={raw} author={author} batch={[m['ok'] for m in many]}"
 
 
 @check("caller: reach. May a call that says it came over a network do host-level work (init)?")

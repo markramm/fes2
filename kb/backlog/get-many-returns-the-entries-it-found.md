@@ -19,7 +19,7 @@ tags:
 
 ## Problem
 
-Found in [[spike-drive-fes2-as-an-engine-from-outside]]. Over RPC, one missing id in `get_many` fails the whole call with `NOT_FOUND`, and the entries that exist are not returned. The error does not say which others were fine. `fes get a b` and MCP `kb_get` return what they found and list the rest as skipped. A `["get", "a", "b"]` line in `fes batch` fails as the RPC does. A host that reads a page of entries while someone deletes one has to start again.
+Found in [[spike-drive-fes2-as-an-engine-from-outside]]. Over RPC, one missing id in `get_many` fails the whole call with `NOT_FOUND`, and the entries that exist are not returned. The error does not say which others were fine. `fes get a b` and MCP `kb_get` return what they found and list the rest as skipped. A `["get", "a", "b"]` line in `fes batch` fails as the RPC does. A host that reads a page of entries while someone deletes one has to ask again without it, or send separate `get` requests, which are answered one by one.
 
 ## Acceptance Criteria
 

@@ -23,10 +23,10 @@ Found in [[spike-drive-fes2-as-an-engine-from-outside]]. There is no operation t
 
 ## Proposal
 
-A rename that changes `id:`, rewrites links as `move` does, and takes the ledger along ([[move-carries-the-meta-ledger-to-the-new-id]]). For the maintainer: an option on `move`, or its own command.
+A rename that changes `id:`, rewrites links, and takes the ledger along ([[move-carries-the-meta-ledger-to-the-new-id]]). For the maintainer: an option on `move`, or its own command.
 
 ## Acceptance Criteria
 
-- After the rename, links in every form `move` rewrites point to the new id, and the ledger is found under it.
+- After the rename, body links in every form `move` rewrites, and frontmatter references, which `move` leaves alone, point to the new id, and the ledger is found under it.
 - An id that is taken, or that an unreadable file may hold, is refused or warned about as `create` does.
 - It needs an expected hash, and has a preview.
