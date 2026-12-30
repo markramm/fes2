@@ -67,6 +67,24 @@ A seventh crate, [`fes2-conformance`](../crates/fes2-conformance/README.md), sta
      - **Semantic vectors (`idx_vec_chunk`):** Opt-in passage chunks embedded by `fes sync --embed` (`AllMiniLML6V2Q`, cached in `$FES2_MODEL_CACHE_DIR` or `~/.cache/fes2/models/`), queried with exact pure-Rust cosine scan, RRF hybrid fusion, and optional `--rerank` cross-encoder rescoring.
      - **Shared WAL lease store (`<cache_dir>/leases.db`):** Ephemeral worker claim leases keyed by `(blake3(kb_root), id)`, where a linked Git worktree uses the main checkout's KB path. Library aliases and worktrees of the same KB therefore share contention without dirtying `.md` files in Git.
 
+### Which edits sync sees
+
+`fes sync`, and the sync that commands run by themselves, read a file again when:
+
+- its size or modification time differs from what the index stored, in either direction, so a file replaced by an older one is seen; or
+- its content differs, for a file that was modified just before it was indexed. Two writes that close together can get the same timestamp, so FeS2 also stores a content hash for such a file. "Just before" is 0.1 seconds, or 3 seconds when the timestamp is in whole seconds, as on filesystems that store nothing finer. Git has the same rule for "racily clean" files.
+
+Entries, `.kb/meta/` ledgers and the artifact manifest all follow this rule. `fes serve` follows it too, but syncs shortly after a file event and on a timer instead of on each read.
+
+`kb.yaml` is compared by content, and a change re-indexes the whole KB. A running `fes mcp` reads it only at startup, so restart it after editing `kb.yaml`.
+
+Sync misses an edit when the size stays the same, the modification time is exactly the stored one, and FeS2 holds no hash for the file: its time was no longer recent when it was indexed, or a later sync found the time old enough to trust and dropped the hash. It can happen when:
+
+- a tool gives new content the same time as the old: `cp -p`, unpacking an archive, `touch -r`, or `rsync -t` with `-c` or `-I` (without them, `rsync` skips such a file);
+- the clock of a network filesystem runs behind the local one, so a new file already looks old, and the file is edited twice within one tick.
+
+The index then keeps the old content. To fix one file, `touch` it. To be sure of all of them, rebuild the index: stop `fes serve` and `fes mcp`, delete the `cache_db_path` file that `fes health` prints, and run `fes sync`. Embeddings and the change log are not rebuilt from the files; `fes sync --embed` makes the embeddings again.
+
 ---
 
 ## 3. Byte-Preserving CAS Patcher (`fes2-patch`)

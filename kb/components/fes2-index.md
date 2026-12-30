@@ -33,6 +33,7 @@ tags:
 - The files are the truth. Nothing in the index is written back to them, and a change to `kb.yaml` purges the KB's rows and re-indexes it.
 - Sync compares each file's size and modification time with what it stored. When nothing changed, it takes no write lock.
 - A file indexed just after it was written also gets a content hash, so a same-size edit inside one clock tick is still seen (`sync/racy.rs`).
+- Otherwise an edit that keeps both the size and the exact modification time is missed until the file's time changes or the index is rebuilt. [Which edits sync sees](../../docs/architecture.md#which-edits-sync-sees) states the whole promise.
 - Queries, graph walks, protocol readers and epistemic state all take a `ReadScope`, the set of KBs the caller may read, and return nothing from outside it.
 - Epistemic state has two implementations, one in Rust and one in SQL, and they must agree (`epistemic/`). See [[adr-0008]].
 - Leases are kept in a separate database, `leases.db`, keyed by KB root and entry id. An expired lease counts as absent.
