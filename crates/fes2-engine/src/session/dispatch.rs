@@ -248,8 +248,9 @@ impl EngineReadSession {
             #[cfg(feature = "semantic")]
             self.reranker.as_deref(),
         );
-        self.read_pool
-            .with_reader(|index| dispatch_read_only(&scoped, index, request, &sem))
+        self.read_index(&ctx, |index| {
+            dispatch_read_only(&scoped, index, request.clone(), &sem)
+        })
     }
 }
 

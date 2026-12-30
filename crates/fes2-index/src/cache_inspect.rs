@@ -3,6 +3,7 @@
 //! The file is opened read-only. One with no `idx_kb_state` table, such as `leases.db`, is
 //! reported as not an index.
 
+use crate::recover::lock_for_open;
 use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 /// `leases.db` or an unrelated database).
 pub fn inspect_cache_db_kb_roots(db_path: &Path) -> Option<Vec<PathBuf>> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let _no_swap = lock_for_open(db_path);
     let conn = Connection::open_with_flags(db_path, flags).ok()?;
     let has_table: bool = conn
         .query_row(

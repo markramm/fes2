@@ -2,6 +2,7 @@
 //! index tables, turns on WAL mode, and attaches the lease database `leases.db` unless the caller
 //! asks to leave it closed.
 
+use crate::recover::{index_file_id, lock_for_open, IndexFileId};
 use crate::schema::ddl::SCHEMA_DDL;
 use crate::schema::upgrade::{
     apply_legacy_schema_upgrades, ensure_lease_schema_upgraded, ensure_location_rtree_upgraded,
@@ -29,6 +30,8 @@ pub struct SqliteIndex {
     pub(crate) lease_store: LeaseStore,
     pub(crate) read_only: bool,
     write_tx_count: usize,
+    /// The file opened, or `None` in memory (see `recover.rs`).
+    pub(crate) file_id: Option<IndexFileId>,
     pub(crate) known_library_kbs: BTreeSet<String>,
     /// While a request runs, the changes sync finds wait here to be told apart from the
     /// request's own (see `changes.rs`).
@@ -49,16 +52,15 @@ impl SqliteIndex {
 
     fn open_with_lease_mode(db_path: &Path, open_leases: bool) -> Result<Self, FesError> {
         if let Some(parent) = db_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|err| {
-                FesError::new(
-                    ErrorCode::IoError,
-                    format!("failed to create cache dir '{}': {err}", parent.display()),
-                )
-                .with_suggestion(
-                    "Set FES2_CACHE_DIR to a writable shared cache directory so all agents share one lease database.",
-                )
-            })?;
+            std::fs::create_dir_all(parent).map_err(|err| cache_dir_error(parent, &err))?;
         }
+        let _no_swap = lock_for_open(db_path);
+        let mut index = Self::open_file(db_path, open_leases)?;
+        index.file_id = index_file_id(db_path);
+        Ok(index)
+    }
+
+    fn open_file(db_path: &Path, open_leases: bool) -> Result<Self, FesError> {
         let conn = Connection::open(db_path).map_err(|err| {
             FesError::new(
                 ErrorCode::IndexError,
@@ -111,6 +113,7 @@ impl SqliteIndex {
                 lease_store,
                 read_only: false,
                 write_tx_count: 0,
+                file_id: None,
                 known_library_kbs: BTreeSet::new(),
                 request_changes: None,
             });
@@ -143,6 +146,7 @@ impl SqliteIndex {
             lease_store,
             read_only: false,
             write_tx_count: 0,
+            file_id: None,
             known_library_kbs: BTreeSet::new(),
             request_changes: None,
         })
@@ -165,6 +169,7 @@ impl SqliteIndex {
             lease_store,
             read_only: true,
             write_tx_count: 0,
+            file_id: None,
             known_library_kbs: BTreeSet::new(),
             request_changes: None,
         }
@@ -216,6 +221,16 @@ impl SqliteIndex {
             let _ = lc.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         }
     }
+}
+
+fn cache_dir_error(dir: &Path, err: &std::io::Error) -> FesError {
+    FesError::new(
+        ErrorCode::IoError,
+        format!("failed to create cache dir '{}': {err}", dir.display()),
+    )
+    .with_suggestion(
+        "Set FES2_CACHE_DIR to a writable shared cache directory so all agents share one lease database.",
+    )
 }
 
 fn is_sqlite_busy(err: &rusqlite::Error) -> bool {
