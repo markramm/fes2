@@ -144,27 +144,66 @@ fn inspect_damage(db_path: &Path, open_lock: Option<File>) -> Option<Connection>
         .busy_timeout(Duration::from_secs(10))
         .and_then(|()| conn.query_row("PRAGMA integrity_check(1)", [], |r| r.get::<_, String>(0)));
     let damaged = match verdict {
-        Ok(text) => reports_damage(&text),
+        Ok(text) => reports_damage(&text, |page| disk_fails_at(&conn, db_path, page)),
         Err(err) => is_damage(&err),
     };
     damaged.then_some(conn)
 }
 
 /// Reads the first problem that the check found. A page it could not read, as when a network disk
-/// drops out, is a problem to SQLite but says nothing about the file.
-fn reports_damage(text: &str) -> bool {
-    // Free and overflow pages: SQLite does not say why.
-    if text == "ok" || text.contains("failed to get page ") {
+/// drops out, is a problem to SQLite but says nothing about the file, unless the disk itself fails.
+/// `disk_fails` answers that for a free or overflow page, where SQLite does not say why.
+fn reports_damage(text: &str, disk_fails: impl Fn(u64) -> bool) -> bool {
+    if text == "ok" {
         return false;
+    }
+    if let Some((_, page)) = text.split_once("failed to get page ") {
+        return page.trim().parse().is_ok_and(disk_fails);
     }
     match text.split_once("unable to get the page. error code=") {
         Some((_, code)) => code.trim().parse().is_ok_and(|code: i32| {
-            // SQLite itself counts the last, a failing disk (`EIO`), as corruption.
             matches!(code & 0xff, ffi::SQLITE_CORRUPT | ffi::SQLITE_NOTADB)
                 || code == ffi::SQLITE_IOERR_CORRUPTFS
         }),
         None => true,
     }
+}
+
+/// Reads a page again to learn why it cannot be read. True for the errors of a failing disk, which
+/// SQLite counts as corruption on Unix (`SQLITE_IOERR_CORRUPTFS`) and never on Windows.
+#[cfg(unix)]
+fn disk_fails_at(conn: &Connection, db_path: &Path, page: u64) -> bool {
+    use std::os::unix::fs::FileExt;
+    use std::sync::{Mutex, PoisonError};
+    const EIO: i32 = 5;
+    const ENXIO: i32 = 6;
+    /// Closing any handle of a file drops every POSIX lock this process has on it, also those of
+    /// SQLite's open connections. So these stay open, one for each index file.
+    static KEPT_OPEN: Mutex<Vec<(IndexFileId, File)>> = Mutex::new(Vec::new());
+
+    let Ok(size) = conn.query_row("PRAGMA page_size", [], |r| r.get::<_, u32>(0)) else {
+        return false;
+    };
+    let Some(id) = index_file_id(db_path) else {
+        return false;
+    };
+    let mut kept = KEPT_OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if !kept.iter().any(|(known, _)| *known == id) {
+        let Ok(file) = File::open(db_path) else {
+            return false;
+        };
+        kept.push((id, file));
+    }
+    let offset = page.saturating_sub(1).saturating_mul(u64::from(size));
+    kept.iter()
+        .find(|(known, _)| *known == id)
+        .and_then(|(_, file)| file.read_at(&mut vec![0; size as usize], offset).err())
+        .is_some_and(|err| matches!(err.raw_os_error(), Some(EIO | ENXIO)))
+}
+
+#[cfg(not(unix))]
+fn disk_fails_at(_: &Connection, _: &Path, _: u64) -> bool {
+    false
 }
 
 fn is_damage(err: &rusqlite::Error) -> bool {
@@ -248,25 +287,29 @@ mod tests {
     use crate::SqliteIndex;
 
     #[test]
-    fn a_page_that_cannot_be_read_is_not_damage() {
-        let page = |code: i32| {
-            reports_damage(&format!(
-                "*** in database main ***\nTree 6 page 227: unable to get the page. error code={code}"
-            ))
+    fn a_page_that_cannot_be_read_is_damage_only_if_the_disk_fails() {
+        let judge = |problem: &str, disk_fails: bool| {
+            let text = format!("*** in database main ***\n{problem}");
+            reports_damage(&text, |page| page == 227 && disk_fails)
         };
-        for unreadable in [266, 3082, 10, 7] {
-            assert!(!page(unreadable), "{unreadable}");
+        for (code, damaged) in [
+            (266, false),
+            (3082, false),
+            (7, false),
+            (11, true),
+            (26, true),
+            (8458, true),
+        ] {
+            let problem = format!("Tree 6 page 227: unable to get the page. error code={code}");
+            assert_eq!(judge(&problem, false), damaged, "{code}");
         }
-        for damaged in [11, 26, 8458] {
-            assert!(page(damaged), "{damaged}");
-        }
-        assert!(!reports_damage("ok"));
-        assert!(!reports_damage(
-            "*** in database main ***\nFreelist: failed to get page 227"
+        assert!(!judge("Freelist: failed to get page 227", false));
+        assert!(judge("Freelist: failed to get page 227", true));
+        assert!(judge(
+            "Tree 6 page 227: btreeInitPage() returns error code 11",
+            false
         ));
-        assert!(reports_damage(
-            "*** in database main ***\nTree 6 page 227: btreeInitPage() returns error code 11"
-        ));
+        assert!(!reports_damage("ok", |_| true));
     }
 
     #[test]

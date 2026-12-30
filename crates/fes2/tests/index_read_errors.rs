@@ -117,6 +117,27 @@ impl Kb {
             .count()
     }
 
+    /// Leaves pages behind that no table uses, the first of them past `FAIL_FROM`.
+    fn free_pages(&self) {
+        let big = self.root().join("big.md");
+        let note = std::fs::read_to_string(self.files_named("n-0.md").remove(0)).unwrap();
+        let body = "Walrus and carpenter. ".repeat(100_000);
+        std::fs::write(&big, note.replace("n-0", "big") + &body).unwrap();
+        self.ok(&["sync"]);
+        std::fs::remove_file(&big).unwrap();
+        self.ok(&["sync"]);
+        let header = std::fs::read(&self.db).unwrap();
+        let first_free_page = u32::from_be_bytes(header[32..36].try_into().unwrap());
+        assert!(first_free_page >= 101, "{first_free_page}");
+    }
+
+    fn assert_moves_when_the_disk_fails(&self) {
+        let out = self.query_with_failing_reads(EIO);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("was damaged"), "{stderr}");
+        assert_eq!(self.moved(), 1);
+    }
+
     fn assert_stays_when_reads_time_out(&self) {
         let changes = self.ok(&["changes"]);
         assert!(changes.contains("n-399"), "{changes}");
@@ -151,16 +172,7 @@ fn an_index_with_table_pages_that_cannot_be_read_stays() {
 #[test]
 fn an_index_with_free_pages_that_cannot_be_read_stays() {
     let kb = Kb::new();
-    let big = kb.root().join("big.md");
-    let note = std::fs::read_to_string(kb.files_named("n-0.md").remove(0)).unwrap();
-    let body = "Walrus and carpenter. ".repeat(100_000);
-    std::fs::write(&big, note.replace("n-0", "big") + &body).unwrap();
-    kb.ok(&["sync"]);
-    std::fs::remove_file(&big).unwrap();
-    kb.ok(&["sync"]);
-    let header = std::fs::read(&kb.db).unwrap();
-    let first_free_page = u32::from_be_bytes(header[32..36].try_into().unwrap());
-    assert!(first_free_page >= 101, "{first_free_page}");
+    kb.free_pages();
     kb.assert_stays_when_reads_time_out();
 }
 
@@ -168,8 +180,8 @@ fn an_index_with_free_pages_that_cannot_be_read_stays() {
 #[test]
 fn an_index_on_a_failing_disk_is_moved() {
     let kb = Kb::new();
-    let out = kb.query_with_failing_reads(EIO);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("was damaged"), "{stderr}");
-    assert_eq!(kb.moved(), 1);
+    kb.assert_moves_when_the_disk_fails();
+    let kb = Kb::new();
+    kb.free_pages();
+    kb.assert_moves_when_the_disk_fails();
 }
