@@ -2,6 +2,7 @@
 //! limits, decodes query strings, and writes JSON and error responses with CORS headers.
 
 use crate::daemon::auth::parse_http_headers;
+use crate::daemon::http::chunked::{body_framing, BodyFraming};
 use crate::daemon::http::cors::append_cors_headers;
 use fes2_model::{RpcEnvelope, HTTP_API_VERSION, HTTP_API_VERSION_HEADER};
 use serde_json::{json, Value};
@@ -12,7 +13,7 @@ use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-const MAX_HEADER_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_HEADER_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 
 pub(crate) struct HttpRequest {
@@ -28,7 +29,7 @@ pub(crate) struct HttpHead {
     pub(crate) path: String,
     pub(crate) raw_query: Option<String>,
     pub(crate) headers: BTreeMap<String, String>,
-    pub(crate) content_len: usize,
+    pub(crate) framing: BodyFraming,
 }
 
 pub(crate) enum HttpStream {
@@ -143,22 +144,13 @@ pub(crate) fn read_http_head<R: BufRead>(
 
     reject_duplicate_auth_headers(&lines[1..])?;
     let headers = parse_http_headers(&lines[1..])?;
-    let content_len = match headers.get("content-length") {
-        None => 0usize,
-        Some(raw) => raw.parse::<usize>().map_err(|_| {
-            (
-                400,
-                "Bad Request",
-                format!("invalid Content-Length '{raw}'"),
-            )
-        })?,
-    };
+    let framing = body_framing(&headers)?;
     Ok(HttpHead {
         method,
         path,
         raw_query,
         headers,
-        content_len,
+        framing,
     })
 }
 

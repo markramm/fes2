@@ -27,7 +27,7 @@ Authenticated clients can inspect `GET /api/v2` at startup to verify compatibili
   "binary_version": "0.1.0",
   "kb_schema_version_range": { "min": 1, "max": 2 },
   "index_schema_version": 307,
-  "mcp_protocol_version": "2024-11-05",
+  "mcp_protocol_version": "2025-11-25",
   "mcp_tool_contract_version": "2",
   "mcp_tool_count": 15,
   "features": {
@@ -57,7 +57,7 @@ When a route, RPC operation, or field is scheduled for removal in a future major
 
 ## 2. MCP Protocol & Static 15-Tool Contract (`ADR-0003`)
 
-- **Protocol revision:** `initialize` advertises `protocolVersion: "2024-11-05"` (`MCP_PROTOCOL_VERSION`) and `serverInfo: { "name": "fes2", "version": "<binary_version>" }`.
+- **Protocol revision:** `initialize` agrees to the version the client asks for: `2024-11-05`, `2025-03-26`, `2025-06-18` or `2025-11-25` (`MCP_PROTOCOL_VERSIONS`). For any other version it answers the newest, `2025-11-25` (`MCP_PROTOCOL_VERSION`, also reported as `mcp_protocol_version`); a client that names none gets `2024-11-05`. It also returns `serverInfo: { "name": "fes2", "version": "<binary_version>" }`.
 - **Static 15-tool contract:** Per `ADR-0003`, FeS2 exposes a fixed surface of **15 static MCP tools** (`mcp_tool_count: 15`, `mcp_tool_contract_version: "2"`). New capabilities are added through optional parameters on existing tools rather than proliferating tool names.
 - Breaking MCP tool input/output changes increment `mcp_tool_contract_version` and are documented in release notes before cutover.
 - **Contract 2:** batch `kb_get` (`ids`) returns `{ "entries": [...], "skipped": [...] }` instead of a bare array, which the MCP specification does not allow in `structuredContent`; `kb_lint` returns at most 50 findings unless `limit` is passed.

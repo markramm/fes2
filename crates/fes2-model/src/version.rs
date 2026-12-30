@@ -16,8 +16,17 @@ pub const HTTP_API_VERSION_HEADER: &str = "X-Fes2-Api-Version";
 /// Standard deprecation response headers used when deprecating routes or fields.
 pub const DEPRECATION_HEADERS: &[&str] = &["Deprecation", "Sunset", "Link"];
 
-/// MCP JSON-RPC protocol revision announced by `initialize`.
-pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+/// MCP protocol versions `initialize` can agree on, oldest first. `2025-03-26` introduced
+/// Streamable HTTP. `2026-07-28` is absent because it replaces `initialize`.
+pub const MCP_PROTOCOL_VERSIONS: &[&str] = &[
+    "2024-11-05",
+    "2025-03-26",
+    "2025-06-18",
+    MCP_PROTOCOL_VERSION,
+];
+
+/// Newest supported MCP protocol version, offered to a client that asks for an unknown one.
+pub const MCP_PROTOCOL_VERSION: &str = "2025-11-25";
 
 /// Version of the fixed 15-tool MCP contract. See ADR-0003.
 pub const MCP_TOOL_CONTRACT_VERSION: &str = "2";
