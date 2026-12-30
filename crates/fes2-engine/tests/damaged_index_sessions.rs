@@ -3,7 +3,6 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use fes2_engine::Engine;
-#[cfg(unix)]
 use fes2_index::SqliteIndex;
 #[cfg(unix)]
 use fes2_model::ErrorCode;
@@ -83,8 +82,17 @@ fn junk(db: &Path) {
 }
 
 /// Overwrites every page after the first.
+///
+/// When several processes close the index at once, none may be the last, and its pages then stay in
+/// `-wal`, where SQLite reads them first. They are written back here, or there would be no damage.
 fn damage_pages(db: &Path) {
+    SqliteIndex::open_without_leases(db)
+        .unwrap()
+        .checkpoint_wal();
+    let wal = PathBuf::from(format!("{}-wal", db.display()));
+    assert_eq!(wal.metadata().map_or(0, |m| m.len()), 0, "pages in -wal");
     let mut bytes = std::fs::read(db).unwrap();
+    assert!(bytes.len() > 8192, "nothing to damage");
     bytes[4096..].fill(0xA5);
     std::fs::write(db, bytes).unwrap();
 }
