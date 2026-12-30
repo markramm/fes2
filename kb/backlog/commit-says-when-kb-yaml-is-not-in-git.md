@@ -10,6 +10,8 @@ rank: 0
 status: proposed
 touches:
   - fes2-engine
+  - fes2-surfaces
+  - fes2-model
 tags:
   - agent-ux
   - commit

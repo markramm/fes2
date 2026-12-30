@@ -10,6 +10,7 @@ rank: 0
 status: proposed
 touches:
   - fes2-engine
+  - fes2-surfaces
 tags:
   - agent-ux
   - links
