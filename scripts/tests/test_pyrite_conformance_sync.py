@@ -6,7 +6,9 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,7 +18,8 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 SYNC_SCRIPT = REPO_ROOT / "scripts" / "sync-pyrite-conformance.py"
 ADAPTER_SCRIPT = REPO_ROOT / "scripts" / "conformance-adapter.py"
 LEGACY_TOOLS = REPO_ROOT / "scripts" / "fes2-legacy-tools.py"
-META_LISTS = REPO_ROOT / "tests" / "conformance" / "pyrite" / "meta-lists.json"
+SUITE = REPO_ROOT / "tests" / "conformance" / "pyrite"
+META_LISTS = SUITE / "meta-lists.json"
 
 
 def _load_module(name: str, path: pathlib.Path):
@@ -135,6 +138,109 @@ class PyriteConformanceSyncTests(unittest.TestCase):
                     ("types.claim", "revision_log"),
                 ],
             )
+
+
+class AdapterPinTests(unittest.TestCase):
+    """`pin` (L0+). What `fes` itself writes is graded by the suite, not here."""
+
+    def test_only_an_entry_with_frontmatter_and_no_id_key_needs_a_pin(self) -> None:
+        adapter = _load_module("fes2_conformance_adapter_under_test", ADAPTER_SCRIPT)
+        cases = {
+            "---\ntitle: x\n---\n": (True, None),
+            "---\r\ntitle: x\r\n---\r\n": (True, None),
+            "\ufeff---\ntitle: x\n---\n": (True, None),
+            "---\ntitle: x\n---\nid: in the body\n": (True, None),
+            "---\nmeta:\n  id: nested\n---\n": (True, None),
+            "---\nid: x\n---\n": (False, None),
+            "\ufeff---\nid: x\n---\n": (False, None),
+            "---\n'id': x\n---\n": (False, None),
+            '---\n"id" : x\n---\n': (False, None),
+            "---\nid:\n  x\n---\n": (False, None),
+            "---\nid:\n\n  # why\n  x\n---\n": (False, None),
+            "---\nid:\n  # why\ntitle: x\n---\n": (False, "empty_id"),
+            "---\nid:\n  null\ntitle: x\n---\n": (False, "empty_id"),
+            "---\nid:\n\n  ''\n---\n": (False, "empty_id"),
+            '---\ntitle: "a\u2028id: x"\n---\n': (True, None),
+            "---\nid:\n---\n": (False, "empty_id"),
+            "---\nid:\ntitle: x\n---\n": (False, "empty_id"),
+            "---\nid: # none yet\n---\n": (False, "empty_id"),
+            "---\nid: ''\n---\n": (False, "empty_id"),
+            "---\nid: ~\n---\n": (False, "empty_id"),
+            "---\nid: null\n---\n": (False, "empty_id"),
+            "No frontmatter.\n": (False, "no_frontmatter"),
+            "": (False, "no_frontmatter"),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "x.md"
+            for text, expected in cases.items():
+                with self.subTest(text=text):
+                    path.write_bytes(text.encode("utf-8"))
+                    self.assertEqual(adapter.needs_pin(path), expected)
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.scratch = pathlib.Path(tmp.name)
+        self.kb = self.scratch / "kb"
+
+    def ask(self, *args: str) -> dict:
+        """What the adapter answers about the KB, run as the suite runs it."""
+        adapter = _load_module("fes2_conformance_adapter_under_test", ADAPTER_SCRIPT)
+        try:
+            adapter.cli_path()
+        except adapter.CliError as exc:
+            self.skipTest(str(exc))
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(ADAPTER_SCRIPT), args[0], str(self.kb), *args[1:]],
+            env={**os.environ, "CONFORMANCE_SCRATCH": str(self.scratch)},
+            capture_output=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout)
+
+    def files(self) -> dict[str, bytes]:
+        found = (p for p in self.kb.rglob("*") if p.is_file())
+        return {p.relative_to(self.kb).as_posix(): p.read_bytes() for p in found}
+
+    def test_pin_writes_the_id_it_reads_and_refuses_the_rest(self) -> None:
+        expected = SUITE / "expected" / "hand-written" / "pin"
+        refusals = json.loads((expected / "refusals.json").read_text(encoding="utf-8"))
+        shutil.copytree(SUITE / "fixtures" / "hand-written", self.kb)
+        for name, case in refusals.items():
+            (self.kb / name).write_bytes(case["input"].encode("utf-8"))
+
+        before = self.files()
+        listed = self.ask("list")
+        self.ask("read", "crlf-note.md")
+        self.ask("declarations")
+        self.assertEqual(self.files(), before, "only `pin` may write to the KB")
+
+        answer = self.ask("pin")
+        after = self.files()
+        for name, case in refusals.items():
+            self.assertEqual(answer.get(name), case["expected"])
+        for name in ("crlf-note.md", "no-title.md"):
+            self.assertNotIn(name, answer)
+            self.assertEqual(after[name], (expected / name).read_bytes())
+        targets = {p.relative_to(expected).as_posix() for p in expected.rglob("*.md")}
+        for name in before.keys() - targets:
+            self.assertEqual(after[name], before[name], f"{name} needs no pin")
+        self.assertEqual(self.ask("list"), listed)
+
+    def test_pin_refuses_an_id_that_two_files_share(self) -> None:
+        self.kb.mkdir()
+        no_id, pair = b"---\ntitle: x\n---\n", {"refuse": "collision"}
+        # `foo` is another file's id, and both of the next two read as `a-b`.
+        for name in ("foo.md", "a b.md", "a-b.md", "alone.md"):
+            (self.kb / name).write_bytes(no_id)
+        (self.kb / "other.md").write_bytes(b"---\nid: foo\ntitle: x\n---\n")
+        before = self.files()
+        self.assertEqual(self.ask("pin"), {"foo.md": pair, "a b.md": pair, "a-b.md": pair})
+        after = self.files()
+        self.assertEqual(after["alone.md"], b"---\ntitle: x\nid: alone\n---\n")
+        for name in before.keys() - {"alone.md"}:
+            self.assertEqual(after[name], before[name])
 
 
 if __name__ == "__main__":
