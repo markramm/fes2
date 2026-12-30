@@ -419,6 +419,12 @@ pub enum Commands {
 
     /// Run an incremental synchronization of the derived SQLite WAL index
     ///
+    /// A file is read again when its size or modification time differs from the last sync. The
+    /// content is compared too if the file was modified just before that sync (0.1 seconds, or 3
+    /// when the time is in whole seconds). An edit that keeps the size and puts an older time back,
+    /// as `cp -p`, `rsync -t` or unpacking an archive can, is missed: `touch` the file, or rebuild
+    /// the index.
+    ///
     /// When this or any other command fails because the index is damaged, FeS2 moves the index
     /// aside, rebuilds it from the files and warns. To rebuild it yourself, stop `fes serve` and
     /// `fes mcp`, delete the `cache_db_path` file that `fes health` prints, and run `fes sync`.

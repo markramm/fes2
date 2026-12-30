@@ -1,0 +1,1 @@
+`docs/architecture.md` and `fes sync --help` say which edits sync sees and which it misses: a same-size edit that puts an old modification time back, as `cp -p` or `rsync -t` can. `touch` the file or rebuild the index to pick it up.
