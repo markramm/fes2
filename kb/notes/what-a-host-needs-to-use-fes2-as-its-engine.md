@@ -54,17 +54,17 @@ Answers [[spike-drive-fes2-as-an-engine-from-outside]]. The two Pyrite decisions
 |---|---|---|
 | Text, field, tag and date filters; paging; counts by type and tag | `query` | Works |
 | Semantic search | `sync` with `embed`, then `query` | Works, with vectors FeS2 computes (tried with the test embedder). A host cannot store its own vectors |
-| Backlinks and outlinks | `neighbors` | Works. Only backlinks were run |
+| Backlinks and outlinks | `neighbors` | Works |
 | Limit a read to some KBs | `kbs` on `query` | Works for `query`. Missing for `neighbors`: a backlink from a KB the caller may not read is returned |
 | Which KBs hold an id | `query` with `id=` | Works |
-| Find an id in another letter case | none | Missing. `get` answers `NOT_FOUND` |
+| Find an id in another letter case | `get` | Differs. The refusal is `NOT_FOUND`, with the right id in `did_you_mean` |
 | Entries with no links | none | Missing |
-| Entries in a folder | `query` with `path=` | Differs. Exact path only, no prefix |
+| Entries in a folder | `query` with `path>=sub/` and `path<sub0` | Works, as a range: `0` is the character after `/`. There is no prefix filter |
 | Sync, health | `sync`, `health` | Works. `health` returns an absolute path, which ADR-0058 does not allow to cross |
 | An outside edit is seen | every read | The CLI and batch see it on the next query. The daemon missed it on the first query and had it within a second. `get` through the daemon saw it at once |
 | Learn what changed | `changes` with a cursor | Works. Not in the ADRs, but a host needs it |
 
-Not run: most-linked entries, edge-type endpoints, object references as a separate read, timeline order, multi-hop graphs and embedding statistics.
+Not run: most-linked entries, edge-type endpoints, edges between two entries, object references as a separate read, tags by prefix, link counts, ledger state for many entries at once, timeline order, multi-hop graphs and embedding statistics.
 
 ### Meta ledgers and the lock
 
@@ -72,6 +72,8 @@ Not run: most-linked entries, edge-type endpoints, object references as a separa
 |---|---|---|
 | Append a record, read a ledger | `meta_append`, `meta_list` | Works |
 | Record a declared field's value and read it rebuilt | `meta_append` with `data`, `get` with `with_meta_fields` | Works over RPC, if the host builds `data` as `docs/meta-format.md` says. Missing on the CLI: `fes meta log` has no `--data` |
+| A record whose value has changed is reported stale | `meta_list` | Works. `stale_anchors` went from 0 to 1 after the edit |
+| Claim an entry | `queue_claim` | Differs. A second worker is refused with `LEASE_HELD`, but by default the claim is a lease in FeS2's cache and the file does not change. Pyrite writes it to the file. FeS2 has a `durable` option for that (not run) |
 | Hold the lock across calls | none | Missing as an operation. A host that locks `.kb/.write.lock` itself does make FeS2 writes wait |
 | Share a lock with Pyrite | none | Differs. Pyrite locks files under `<git-dir>/pyrite/locks` (read in its source, not run). The two do not wait for each other, so if both write one KB, only the hash check protects it. See [[the-write-lock-is-kept-outside-the-kb]] |
 
@@ -98,26 +100,26 @@ Milliseconds, median and (95th percentile) of 30 calls. *Start* and *first call*
 
 | | Start | First call | Read | Query | Write | Scan |
 |---|---|---|---|---|---|---|
-| CLI | 0 | 482 | 30.2 (35.3) | 32.3 (33.2) | 54.5 (59.1) | 2513 |
-| `fes batch` | 2 | 510 | 28.7 (35.1) | 28.8 (30.4) | 40.8 (46.0) | 2207 |
-| HTTP | 492 | 17 | 18.8 (18.9) | 18.8 (19.1) | 56.4 (61.2) | 1885 |
-| Unix socket | 511 | 17 | 0.4 (0.5) | 1.8 (2.0) | 41.0 (50.7) | 1692 |
+| CLI | 0 | 460 | 36.7 (38.8) | 38.5 (39.1) | 51.1 (53.6) | 2271 |
+| `fes batch` | 2 | 483 | 26.7 (27.5) | 28.1 (29.1) | 38.1 (43.0) | 2080 |
+| HTTP | 478 | 7 | 18.8 (19.5) | 18.2 (20.5) | 53.2 (63.1) | 1841 |
+| Unix socket | 464 | 17 | 0.4 (0.5) | 1.7 (1.9) | 50.1 (68.0) | 1606 |
 
 100 entries:
 
 | | Read | Query | Write |
 |---|---|---|---|
-| CLI | 10.1 | 10.3 | 19.0 |
-| `fes batch` | 1.4 | 1.5 | 9.7 |
-| HTTP | 18.8 | 18.8 | 19.5 |
-| Unix socket | 0.2 | 0.2 | 10.8 |
+| CLI | 8.2 (9.3) | 8.5 (8.7) | 18.3 (21.9) |
+| `fes batch` | 1.4 (1.6) | 1.5 (1.6) | 12.3 (18.8) |
+| HTTP | 18.5 (19.2) | 17.8 (19.3) | 18.9 (38.0) |
+| Unix socket | 0.2 (0.4) | 0.3 (0.4) | 12.8 (19.9) |
 
 - **The CLI and batch slow down with the size of the KB**, because they check every file before each read. The daemon watches the files instead.
 - **HTTP is slow for a reason that can be fixed.** The daemon looks for new connections every 15 ms and closes each one after its answer. Fifty reads sent as one HTTP batch took 22 ms (200 entries).
 - **Writes also slow down with the size of the KB, on every transport.** Why was not investigated.
 - With a warm cache the daemon starts in 55 ms. Eight socket clients read about 9,500 entries a second together, one client about 2,200 (one run).
 
-Other work was running on the machine, though no other FeS2 build or test. An earlier run of the 5,000-entry table gave the same order, with medians within 5 ms.
+Other work was running on the machine. Of four runs at 5,000 entries this is the last. Socket reads were 0.4 ms in all of them; its writes ranged from 39 to 50 ms, and CLI reads from 29 to 37 ms, so small differences between transports in the write column mean nothing.
 
 ### Commands
 
@@ -141,8 +143,8 @@ scripts/heavy_lock -- python3 benches/host-engine-spike/host_engine.py time --fe
 2. An unreadable entry reported as unreadable: [[an-unreadable-entry-is-not-a-missing-one]], partly done in PR #91.
 3. Changing an entry's id, with links and ledger: [[change-an-entry-id-and-the-links-to-it]].
 
-Smaller: [[get-many-returns-the-entries-it-found]], [[index-reads-for-unlinked-entries-and-folders]], [[the-daemon-answers-new-connections-without-a-delay]] and [[fes-batch-takes-requests-as-json]].
+Smaller: [[get-many-returns-the-entries-it-found]], [[query-selects-entries-with-no-links]], [[the-daemon-answers-new-connections-without-a-delay]] and [[fes-batch-takes-requests-as-json]].
 
 Not proposed: raw text in a read, a lock held across calls, vectors from the host, and landing. A host can do without the first two by using hashes, and nothing yet asks for the other two.
 
-**In-process bindings do not look worth a spike now.** On the socket a whole read takes 0.4 ms, so bindings could save at most that. A write takes about 41 ms at this size, nearly all of it inside the engine, and bindings would not change that. They would also tie the host to one build of FeS2, while ADR-0058 says the interface may not assume a shared process. Look again if a host needs thousands of small reads in a row that `get_many` cannot group.
+**In-process bindings do not look worth a spike now.** On the socket a whole read takes 0.4 ms, so bindings could save at most that. A write takes 39 to 50 ms at this size, and since a read costs 0.4 ms over the same connection, nearly all of that is inside the engine. Bindings would not change that. They would also tie the host to one build of FeS2, while ADR-0058 says the interface may not assume a shared process. Look again if a host needs thousands of small reads in a row that `get_many` cannot group.

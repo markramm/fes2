@@ -20,6 +20,7 @@ import argparse
 import fcntl
 import http.client
 import json
+import math
 import os
 import re
 import shutil
@@ -53,6 +54,20 @@ types:
       status: {{ type: select, options: [open, closed] }}
       cites:  {{ type: ref_list, target_types: [note], inverse: cited_by }}
       editorial_notes: {{ type: text }}
+  task:
+    default_path: "{{id}}.md"
+    enforce_path: false
+    protocols:
+      claimable: {{ state: status, dispatchable_states: [open], assignee: assignee }}
+    state_machine:
+      field: status
+      initial: open
+      settled: [closed]
+      states: [open, closed]
+      transitions: [{{ from: open, to: [closed] }}]
+    fields:
+      status:   {{ type: select, options: [open, closed], default: open }}
+      assignee: {{ type: text }}
 """
 
 
@@ -104,6 +119,8 @@ def to_argv(op: str, p: dict) -> list[str]:
         names = {}
     elif op == "meta_list":
         argv, names = ["meta", "list", p.pop("id")], {}
+    elif op == "queue_claim":
+        argv, names = ["queue", "claim", p.pop("id"), "--worker", p.pop("worker_id")], {}
     elif op == "get_many":
         argv, names, p = ["get"] + [q["id"] for q in p["items"]], {}, {}
     else:
@@ -482,8 +499,9 @@ def _scope(w, t):
 def _links(w, t):
     edges = t.call("neighbors", id="alpha:river", direction="in").result["edges"]
     kbs = sorted({e["kb"] for e in edges})
+    out = [e["id"] for e in t.call("neighbors", id="alpha:linker", direction="out").result["edges"]]
     limited = t.call("neighbors", id="alpha:river", direction="in", kbs=["alpha"]).code
-    return f"in={len(edges)} from={kbs} kbs_argument={limited}"
+    return f"in={len(edges)} from={kbs} out_has_river={'river' in out} kbs_argument={limited}"
 
 
 @check("index: entries with no `cites` link (orphans, one relation at a time)")
@@ -494,10 +512,11 @@ def _orphans(w, t):
 
 @check("index: list a folder")
 def _folder(w, t):
-    same, below = (t.call("query", kbs=["alpha"], where=[c]) for c in
-                   ("path=sub/moving.md", "path~=sub/"))
+    # A prefix is a range: "0" is the character after "/".
+    same, below = (t.call("query", kbs=["alpha"], where=c) for c in
+                   (["path=sub/moving.md"], ["path>=sub/", "path<sub0"]))
     return " ".join(f"{n}={r.code}/{r.result['total'] if r.ok else ''}" for n, r in
-                    (("exact", same), ("prefix", below)))
+                    (("exact", same), ("prefix_as_range", below)))
 
 
 @check("index: date range")
@@ -510,7 +529,8 @@ def _dates(w, t):
 def _holding(w, t):
     r = t.call("query", where=["id=river"])
     kbs = [h["kb"] for h in r.result["hits"]] if r.ok else r.error["message"][:60]
-    return f"holding={kbs} RIVER={t.call('get', id='alpha:RIVER').code}"
+    other = t.call("get", id="alpha:RIVER")
+    return f"holding={kbs} RIVER={other.code} did_you_mean={other.error.get('did_you_mean')}"
 
 
 @check("index: semantic search over vectors FeS2 computes")
@@ -556,6 +576,29 @@ def _rebuild(w, t):
                      "value": "from the ledger"})
     got = t.call("get", id="alpha:rebuilt", with_meta_fields=True).result
     return f"{r.code} meta_fields={got.get('meta_fields')} in_file={'from the' in text_of(w, 'rebuilt')}"
+
+
+@check("meta: a check is reported stale once its value changes")
+def _stale(w, t):
+    # `fes meta verify` is the CLI's own command for this record, so the argument form differs.
+    if t.name in ("cli", "batch"):
+        argv = ["meta", "verify", "alpha:stale", "--target", "field:code", "--source", "doc-1",
+                "--note", "n"]
+        subprocess.run([w.fes, "-C", str(w.ws), *argv], env=w.env, check=True, capture_output=True)
+    else:
+        assert t.call("meta_append", id="alpha:stale", kind="verification", target="field:code",
+                      source_ref="doc-1", note="n").ok
+    fresh = t.call("meta_list", id="alpha:stale").result["epistemic"]["stale_anchors"]
+    t.call("patch", id="alpha:stale", ops=[{"Set": {"field": "code", "value": "changed"}}])
+    after = t.call("meta_list", id="alpha:stale").result["epistemic"]["stale_anchors"]
+    return f"stale_before={fresh} stale_after={after}"
+
+
+@check("claim: take an entry; a second worker is refused")
+def _claim(w, t):
+    one = t.call("queue_claim", id="alpha:job", worker_id="w1")
+    two = t.call("queue_claim", id="alpha:job", worker_id="w2")
+    return f"{one.code} second={two.code} in_file={'w1' in text_of(w, 'job')}"
 
 
 @check("events: a host is told about a change (change log with a cursor)")
@@ -645,6 +688,8 @@ def seed(w: World) -> None:
     w.file("linker", extra="cites: [river]\n", body="See [[renameme]] and [[moving]].")
     w.file("doomed")
     w.file("rebuilt")
+    w.file("stale", extra="code: a\n")
+    (w.alpha / "job.md").write_text("---\nid: job\ntitle: J\ntype: task\nstatus: open\n---\n\nx\n")
     w.file("broken", extra='code: "unclosed\n')
     (w.alpha / "other-name.md").write_text('---\nid: hidden\ntitle: "unclosed\n---\n\nx\n')
     beta = w.ws / "beta"
@@ -687,7 +732,7 @@ def ms(fn: Callable[[], Any]) -> float:
 
 def show(samples: list[float]) -> str:
     ordered = sorted(samples)
-    return f"{statistics.median(ordered):8.1f} ({ordered[int(len(ordered) * 0.95) - 1]:.1f})"
+    return f"{statistics.median(ordered):8.1f} ({ordered[math.ceil(len(ordered) * 0.95) - 1]:.1f})"
 
 
 def full_scan(t, entries: int) -> None:
