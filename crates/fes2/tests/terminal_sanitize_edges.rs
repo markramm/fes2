@@ -391,6 +391,7 @@ fn tty_truncation_never_splits_escape_literals_mid_sequence() {
         filters_applied: Vec::new(),
         filters_dropped: Vec::new(),
         truncated_by: None,
+        graph_truncated: false,
         body_truncated_by_model: false,
     }));
 

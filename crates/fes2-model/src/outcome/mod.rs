@@ -147,6 +147,9 @@ pub struct QueryOutcome {
     pub filters_dropped: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated_by: Option<String>,
+    /// A `graph.*` walk stopped at its visit cap, so entries may be missing (or, with `!=`, extra).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub graph_truncated: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub body_truncated_by_model: bool,
 }

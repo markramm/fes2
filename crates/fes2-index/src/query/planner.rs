@@ -25,8 +25,7 @@ use crate::query::sql::{
     run_filtered_non_text_paged, CandidateWithEp, SqlFilterPlan,
 };
 use crate::query::transparency::{
-    build_full_query_outcome, compute_query_transparency, empty_query_outcome, partition_scope_kbs,
-    FullOutcomeParts, TransparencyInputs,
+    build_full_query_outcome, empty_query_outcome, partition_scope_kbs, FullOutcomeParts,
 };
 use crate::query::validate::{validate_query_where_targets, QueryExecCtx, WhereValidationCtx};
 use crate::query::where_clause::compile_where_clauses;
@@ -321,6 +320,7 @@ fn rank_and_finalize(
             has_unembedded: fetch_meta.has_unembedded,
             has_any_embedded: fetch_meta.has_any_embedded,
             effective_min_score,
+            graph_truncated: ctx.protocol_plan.graph.truncated,
         },
     ))
 }
@@ -397,39 +397,30 @@ fn try_execute_fast_paged_query(
             },
         )?
     };
-    let tr = compute_query_transparency(&TransparencyInputs {
-        req,
+    Ok(Some(build_full_query_outcome(
+        library_name,
         scope,
-        searched,
-        has_text: false,
-        has_unembedded: false,
-        has_any_embedded: false,
-        reranked: false,
-        effective_min_score: None,
+        req,
         sort_spec,
-        total,
-        returned_hits: hits.len(),
-        suppress_hits: req.facets_only,
-    });
-    Ok(Some(QueryOutcome {
-        library: library_name.to_owned(),
-        match_verdict,
-        match_basis,
-        searched: searched.to_vec(),
-        not_searched: not_searched.to_vec(),
-        total,
-        hits,
-        tag_matches: Vec::new(),
-        identifier_matches: Vec::new(),
-        facets: BTreeMap::new(),
-        aggregations,
-        unreadable_kbs: Vec::new(),
-        skipped_files: Vec::new(),
-        filters_applied: tr.filters_applied,
-        filters_dropped: tr.filters_dropped,
-        truncated_by: tr.truncated_by,
-        body_truncated_by_model: false,
-    }))
+        FullOutcomeParts {
+            verdict: match_verdict,
+            match_basis,
+            searched: searched.to_vec(),
+            not_searched: not_searched.to_vec(),
+            total,
+            hits,
+            tag_matches: Vec::new(),
+            identifier_matches: Vec::new(),
+            facets: BTreeMap::new(),
+            aggregations,
+            has_text: false,
+            reranked: false,
+            has_unembedded: false,
+            has_any_embedded: false,
+            effective_min_score: None,
+            graph_truncated: protocol_plan.graph.truncated,
+        },
+    )))
 }
 
 type FilteredAndFacets = (Vec<CandidateWithEp>, BTreeMap<String, usize>);

@@ -1,6 +1,6 @@
 //! Text output for queue, lease and commit outcomes.
 
-use crate::render::outline::skipped_files_note;
+use crate::render::outline::{graph_truncated_note, skipped_files_note};
 use crate::render::sanitize::sanitize_terminal_inline as s_in;
 use crate::render::style::{format_lease_expiry, styled_status_label};
 use fes2_model::{
@@ -311,6 +311,7 @@ pub(crate) fn render_queue_ready_text_styled(r: &QueueReadyOutcome, color: bool)
             s_in(&item.title)
         ));
     }
+    lines.extend(graph_truncated_note(r.graph_truncated));
     lines.extend(skipped_files_note(&r.skipped_files));
     lines.join("\n")
 }
