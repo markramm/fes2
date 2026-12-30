@@ -1,8 +1,9 @@
 //! Moves a damaged index database out of the way, so that the next open builds a new one.
 //!
 //! SQLite itself judges the damage (`PRAGMA integrity_check`), and only after an index error: a
-//! busy or unreadable database, or a damaged `leases.db`, never moves the index. The damaged file
-//! is kept, under a name `fes cache gc` does not touch.
+//! busy database, one that cannot be read for now, or a damaged `leases.db`, never moves the index.
+//! A failing disk (`EIO`) counts as damage, as it does for SQLite. The damaged file is kept, under a
+//! name `fes cache gc` does not touch.
 
 use crate::SqliteIndex;
 use chrono::Utc;
@@ -175,8 +176,12 @@ fn reports_damage(text: &str, disk_fails: impl Fn(u64) -> bool) -> bool {
 fn disk_fails_at(conn: &Connection, db_path: &Path, page: u64) -> bool {
     use std::os::unix::fs::FileExt;
     use std::sync::{Mutex, PoisonError};
-    const EIO: i32 = 5;
-    const ENXIO: i32 = 6;
+    /// `EIO`, `ENXIO`, `ERANGE` and, on macOS only, `EDEVERR`: the list in SQLite's `unixRead`.
+    const DISK_FAILS: &[i32] = if cfg!(target_os = "macos") {
+        &[5, 6, 34, 83]
+    } else {
+        &[5, 6, 34]
+    };
     /// Closing any handle of a file drops every POSIX lock this process has on it, also those of
     /// SQLite's open connections. So these stay open, one for each index file.
     static KEPT_OPEN: Mutex<Vec<(IndexFileId, File)>> = Mutex::new(Vec::new());
@@ -198,7 +203,8 @@ fn disk_fails_at(conn: &Connection, db_path: &Path, page: u64) -> bool {
     kept.iter()
         .find(|(known, _)| *known == id)
         .and_then(|(_, file)| file.read_at(&mut vec![0; size as usize], offset).err())
-        .is_some_and(|err| matches!(err.raw_os_error(), Some(EIO | ENXIO)))
+        .and_then(|err| err.raw_os_error())
+        .is_some_and(|code| DISK_FAILS.contains(&code))
 }
 
 #[cfg(not(unix))]
