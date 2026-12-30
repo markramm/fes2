@@ -227,23 +227,28 @@ def needs_pin(file_path: Path) -> tuple[bool, str | None]:
     Read from the file, because `fes` fills in an id for an empty `id:` and for a file with no
     frontmatter, so its answer does not tell these apart.
     """
-    lines = file_path.read_text(encoding="utf-8-sig").splitlines()
-    if not lines or lines[0].rstrip() != "---":
+    # Not `splitlines`: it also splits at characters that end no line in YAML, such as U+2028.
+    # Reading as text has already turned `\r\n` and `\r` into `\n`.
+    lines = file_path.read_text(encoding="utf-8-sig").split("\n")
+    if lines[0].rstrip() != "---":
         return False, "no_frontmatter"
     for number, line in enumerate(lines[1:], start=2):
         if line.rstrip() == "---":
             break
         found = ID_KEY_LINE.match(line)
         if found:
-            value = re.sub(r"(^|\s)#.*", "", found.group(1)).strip()
-            if value.lower() not in ("", "~", "null", "''", '""'):
-                return False, None
-            # `id:` may have its value on a later line, indented, after blank lines and comments.
-            below = (li for li in lines[number:] if li.strip() and not li.lstrip().startswith("#"))
-            if not value and next(below, "")[:1] == " ":
-                return False, None
-            return False, "empty_id"
+            value = _without_comment(found.group(1))
+            if not value:
+                # It may be on a later line, indented, after blank lines and comments.
+                below = next(filter(_without_comment, lines[number:]), "")
+                value = _without_comment(below) if below[:1] == " " else ""
+            empty = value.lower() in ("", "~", "null", "''", '""')
+            return False, "empty_id" if empty else None
     return True, None
+
+
+def _without_comment(text: str) -> str:
+    return re.sub(r"(^|\s)#.*", "", text).strip()
 
 
 def cmd_pin(kb_dir: str) -> dict:
