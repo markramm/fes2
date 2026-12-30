@@ -11,6 +11,7 @@ use crate::daemon::http::wire::{
 };
 use crate::daemon::DaemonState;
 use crate::mcp::handle_mcp_message_with;
+use crate::mcp::json_rpc::unsupported_version_error;
 use crate::render::json::{entry_fields_hide_mask, rpc_envelope_to_json_value_with_mask};
 use fes2_model::{ErrorCode, FesError, PatchOp, Principal, Request, RpcEnvelope};
 use serde_json::{json, Value};
@@ -266,6 +267,11 @@ pub(crate) fn handle_mcp_http(
 ) {
     if !is_json_content_type(&req.headers) {
         write_unsupported_media_type(stream, origin);
+        return;
+    }
+    let version = req.headers.get("mcp-protocol-version");
+    if let Some(err) = unsupported_version_error(version.map(String::as_str)) {
+        write_json_response(stream, 400, "Bad Request", &err, None, origin);
         return;
     }
     let Ok(raw) = std::str::from_utf8(&req.body) else {

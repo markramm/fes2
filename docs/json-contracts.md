@@ -210,6 +210,13 @@ Every event says who made the change. For a request to the daemon, `actor` is th
 
 ## 5. MCP Tool Contract (`tools/call`)
 
+Transport, over stdio and `POST /mcp`:
+
+- A JSON-RPC batch (up to 64 messages) runs in order and is answered by one array with a reply per request. Notifications and client responses get no reply; a batch of only those gets `202` over HTTP and nothing over stdio. An empty or longer batch gets one `-32600` error and runs nothing. `initialize` inside a batch gets `-32600`. Batches are answered whatever protocol version was agreed, although MCP dropped them in `2025-06-18`.
+- A message with neither a string `method` nor a `result` or `error` gets `-32600`.
+- `/mcp` answers any method but `POST` (and `OPTIONS` preflight) with `405` and `Allow: POST`.
+- An `MCP-Protocol-Version` header naming an unsupported version gets `400` with a `-32600` error that lists the supported ones. Without the header the request is served.
+
 MCP preserves the static 15-tool surface (`ADR-0003`):
 
 - `kb_query` accepts `mode` (`"lexical" | "semantic" | "hybrid"`), `rerank` (`boolean`), `min_score` (`number` in `[-1.0, 1.0]`), `kb` (`string`, merges with `kbs`), `exclude_types` (`string[]`), `exclude_tags` (`string[]`), and `exclude_kbs` (`string[]`).
@@ -236,6 +243,8 @@ MCP preserves the static 15-tool surface (`ADR-0003`):
   - Whenever an `Origin` header is present, it must match `http://<bound-addr>` (case-insensitive, e.g. `http://127.0.0.1:8787`) or an origin explicitly registered via `DaemonHandle::allow_origin`. Cross-port localhost origins (`http://127.0.0.1:<other-port>`), hostname mismatches (`http://localhost:<same-port>` when bound to `127.0.0.1`), `Origin: null`, and non-loopback origins are rejected with `403`.
 - **JSON Media-Type Enforcement (`415 Unsupported Media Type`):**
   - `POST /api/v2/rpc`, `POST /mcp`, and JSON-body `POST /auth/session` require a `Content-Type` header whose media type is `application/json` (case-insensitive, optional parameters such as `; charset=utf-8` accepted). Missing `Content-Type` or non-JSON types (`text/plain`, `application/x-www-form-urlencoded`) are rejected with `415`.
+- **Request Bodies:**
+  - Every route accepts `Content-Length` or `Transfer-Encoding: chunked`, up to 4 MiB decoded (`413`). Chunk extensions and trailers are ignored and limited to 16 KiB together. Both headers at once, a repeated one, or malformed chunks get `400`; any other transfer coding gets `501`.
 - **Ephemeral Session Exchange (`POST /auth/session`):**
   - Exchange a verified bearer token (`Authorization: Bearer <tok>`, `X-Fes2-Token`, or JSON body `{"token": "<tok>"}` with `Content-Type: application/json`) via `POST /auth/session` for an ephemeral, TTL-bounded (`3600s`) `Set-Cookie: fes2_session=<ephemeral-id>; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600` response (`{"ok": true, "expires_in_secs": 3600}`).
   - `GET /auth/session` (and all non-`POST` methods) returns `405 Method Not Allowed` (`Allow: POST`) with no `Set-Cookie`.

@@ -35,6 +35,12 @@ fes2 serve --bind 127.0.0.1:8787 --socket "${XDG_RUNTIME_DIR:-/tmp}/fes2.sock"
 - Point shell agents at the warm socket: `export FES2_DAEMON_SOCKET="${XDG_RUNTIME_DIR:-/tmp}/fes2.sock"` (if the daemon stops or the socket is unreachable, `fes` fails loudly with `IO_ERROR` [exit `3`]; unset `FES2_DAEMON_SOCKET` or pass `FES2_NO_DAEMON=1` to use direct local SQLite WAL access).
 - Point Streamable HTTP MCP clients at `http://127.0.0.1:8787/mcp` with headers `Authorization: Bearer <token>` and `Content-Type: application/json`.
 
+### MCP Protocol Versions
+
+Checked on 2026-12-29 against the [MCP specification](https://modelcontextprotocol.io/specification/versioning). `initialize` supports `2024-11-05`, `2025-03-26`, `2025-06-18` and `2025-11-25`, over stdio and HTTP; Streamable HTTP starts with `2025-03-26`. The current revision, `2026-07-28`, replaces `initialize` with per-request metadata and is not supported yet: a client that also speaks an older version falls back to it.
+
+Over HTTP, FeS2 answers each `POST` with one JSON document. It opens no `GET` stream (`405`) and assigns no session ID. Exact rules are in [`docs/json-contracts.md`](json-contracts.md) §5.
+
 ---
 
 ## 2. Client-by-Client Setup
