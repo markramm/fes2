@@ -7,6 +7,7 @@ pub(crate) mod discover;
 pub mod drift;
 pub(crate) mod drift_shadow;
 pub(crate) mod locked;
+pub(crate) mod recover;
 pub(crate) mod schemaless;
 
 use crate::library::archives::ConfiguredArchiveRoot;

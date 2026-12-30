@@ -21,6 +21,8 @@ mod commit_regressions;
 mod conformance_neighbors_external;
 #[path = "../cross_kb_sync.rs"]
 mod cross_kb_sync;
+#[path = "../damaged_index_sessions.rs"]
+mod damaged_index_sessions;
 #[path = "../dispatch_rules.rs"]
 mod dispatch_rules;
 #[path = "../engine_invariants.rs"]

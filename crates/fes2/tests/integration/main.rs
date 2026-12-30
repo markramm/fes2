@@ -62,6 +62,8 @@ mod daemon_rpc_meta_batch;
 mod daemon_socket_sessions;
 #[path = "../daemon_sse_authz.rs"]
 mod daemon_sse_authz;
+#[path = "../damaged_index.rs"]
+mod damaged_index;
 #[path = "../ergonomics_integration.rs"]
 mod ergonomics_integration;
 #[path = "../format1_compat.rs"]

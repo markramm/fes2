@@ -2,6 +2,7 @@
 //! index tables, turns on WAL mode, and attaches the lease database `leases.db` unless the caller
 //! asks to leave it closed.
 
+use crate::recover::{index_file_id, IndexFileId};
 use crate::schema::ddl::SCHEMA_DDL;
 use crate::schema::upgrade::{
     apply_legacy_schema_upgrades, ensure_lease_schema_upgraded, ensure_location_rtree_upgraded,
@@ -29,6 +30,8 @@ pub struct SqliteIndex {
     pub(crate) lease_store: LeaseStore,
     pub(crate) read_only: bool,
     write_tx_count: usize,
+    /// The file opened, or `None` in memory (see `recover.rs`).
+    pub(crate) file_id: Option<IndexFileId>,
     pub(crate) known_library_kbs: BTreeSet<String>,
     /// While a request runs, the changes sync finds wait here to be told apart from the
     /// request's own (see `changes.rs`).
@@ -47,7 +50,28 @@ impl SqliteIndex {
         Self::open_with_lease_mode(db_path, false)
     }
 
+    /// Opens the index, and again if another process moved a damaged one aside meanwhile: SQLite
+    /// finds the `-wal` file by name, so the old database would write into the new one's log.
     fn open_with_lease_mode(db_path: &Path, open_leases: bool) -> Result<Self, FesError> {
+        const MAX_ATTEMPTS: usize = 5;
+        for _ in 0..MAX_ATTEMPTS {
+            let before = index_file_id(db_path);
+            let mut index = Self::open_file(db_path, open_leases)?;
+            index.file_id = index_file_id(db_path);
+            if before.is_none() || before == index.file_id {
+                return Ok(index);
+            }
+        }
+        Err(FesError::new(
+            ErrorCode::IndexError,
+            format!(
+                "SQLite index '{}' was replaced each time it was opened",
+                db_path.display()
+            ),
+        ))
+    }
+
+    fn open_file(db_path: &Path, open_leases: bool) -> Result<Self, FesError> {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent).map_err(|err| {
                 FesError::new(
@@ -111,6 +135,7 @@ impl SqliteIndex {
                 lease_store,
                 read_only: false,
                 write_tx_count: 0,
+                file_id: None,
                 known_library_kbs: BTreeSet::new(),
                 request_changes: None,
             });
@@ -143,6 +168,7 @@ impl SqliteIndex {
             lease_store,
             read_only: false,
             write_tx_count: 0,
+            file_id: None,
             known_library_kbs: BTreeSet::new(),
             request_changes: None,
         })
@@ -165,6 +191,7 @@ impl SqliteIndex {
             lease_store,
             read_only: true,
             write_tx_count: 0,
+            file_id: None,
             known_library_kbs: BTreeSet::new(),
             request_changes: None,
         }

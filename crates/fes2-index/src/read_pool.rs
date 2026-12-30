@@ -1,6 +1,7 @@
 //! A bounded pool of read-only index connections, so that reads on several threads run in parallel
 //! and do not wait for the writer.
 
+use crate::recover::{index_file_id, IndexFileId};
 use crate::schema::sql::{LeaseStore, SqliteIndex};
 use fes2_model::{ErrorCode, FesError};
 use rusqlite::{Connection, OpenFlags};
@@ -52,10 +53,13 @@ impl SqliteIndex {
     /// Opens a read-only SQLite WAL reader connection (`SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`)
     /// with `PRAGMA busy_timeout = 5000` and `PRAGMA query_only = ON`.
     pub fn open_read_only(db_path: &Path) -> Result<Self, FesError> {
+        let file_id = index_file_id(db_path);
         let conn = open_read_only_conn(db_path, "index")?;
         crate::schema::upgrade::check_readable_index_schema_version(&conn)?;
         let lease_store = try_open_read_only_lease_store(db_path)?;
-        Ok(Self::from_read_only_conns(conn, lease_store))
+        let mut index = Self::from_read_only_conns(conn, lease_store);
+        index.file_id = file_id;
+        Ok(index)
     }
 
     /// Lazily opens `leases.db` read-only if this read-only handle was created before `leases.db`
@@ -76,6 +80,8 @@ pub struct SqliteReadPool {
     db_path: PathBuf,
     max_idle: usize,
     idle: Mutex<Vec<SqliteIndex>>,
+    /// The index file known to be synced (see [`SqliteReadPool::follow_replaced_file`]).
+    synced_file: Mutex<Option<IndexFileId>>,
 }
 
 /// RAII lease of a read-only [`SqliteIndex`] checked out from [`SqliteReadPool`].
@@ -116,12 +122,14 @@ impl SqliteReadPool {
         let db_path = db_path.into();
         let cap = max_idle.max(1);
         let initial = SqliteIndex::open_read_only(&db_path)?;
+        let synced_file = Mutex::new(initial.file_id());
         let mut idle = Vec::with_capacity(cap.min(8));
         idle.push(initial);
         Ok(Self {
             db_path,
             max_idle: cap,
             idle: Mutex::new(idle),
+            synced_file,
         })
     }
 
@@ -138,6 +146,24 @@ impl SqliteReadPool {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .len()
+    }
+
+    /// Runs `sync` if the index file is not the one this pool last read, because a damaged index
+    /// was moved aside or the file was deleted. Until then the new file may lack entries, so
+    /// other readers wait.
+    pub fn follow_replaced_file(
+        &self,
+        sync: impl FnOnce() -> Result<(), FesError>,
+    ) -> Result<(), FesError> {
+        let mut synced = self
+            .synced_file
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *synced != index_file_id(&self.db_path) {
+            sync()?;
+            *synced = index_file_id(&self.db_path);
+        }
+        Ok(())
     }
 
     /// Acquires a read-only connection from the pool, opening a new one on demand if all idle
@@ -166,6 +192,7 @@ impl SqliteReadPool {
                 .idle
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.retain(|index| !index.is_replaced(&self.db_path));
             guard.pop()
         };
         match cached {

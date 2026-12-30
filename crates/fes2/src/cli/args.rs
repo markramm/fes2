@@ -417,7 +417,11 @@ pub enum Commands {
     #[command(after_long_help = crate::cli::help_topics::EXAMPLES_MIGRATE)]
     Migrate(MigrateArgs),
 
-    /// Run an incremental synchronization of the derived SQLite WAL index (to rebuild from scratch, run `fes cache gc` then `fes sync`)
+    /// Run an incremental synchronization of the derived SQLite WAL index
+    ///
+    /// A damaged index is moved aside and rebuilt from the files, with a warning, by this or any
+    /// other command that uses it. To rebuild a sound one from scratch, stop `fes serve` and
+    /// `fes mcp`, delete the `cache_db_path` file that `fes health` prints, and run `fes sync`.
     Sync {
         /// Optional knowledge base name
         #[arg(short = 'k', long = "kb")]
