@@ -244,7 +244,7 @@ MCP preserves the static 15-tool surface (`ADR-0003`):
 - **JSON Media-Type Enforcement (`415 Unsupported Media Type`):**
   - `POST /api/v2/rpc`, `POST /mcp`, and JSON-body `POST /auth/session` require a `Content-Type` header whose media type is `application/json` (case-insensitive, optional parameters such as `; charset=utf-8` accepted). Missing `Content-Type` or non-JSON types (`text/plain`, `application/x-www-form-urlencoded`) are rejected with `415`.
 - **Request Bodies:**
-  - Every route accepts `Content-Length` or `Transfer-Encoding: chunked`, up to 4 MiB decoded (`413`). Chunk extensions and trailers are ignored and limited to 16 KiB together. Both headers at once, a repeated one, or malformed chunks get `400`; any other transfer coding gets `501`.
+  - Every route accepts `Content-Length` or `Transfer-Encoding: chunked`, up to 4 MiB decoded (`413`). Chunk extensions and trailers are ignored and limited to 16 KiB together. Both headers at once, a repeated one, or malformed chunks get `400`; any other transfer coding gets `501`. A body that stops arriving for 10 seconds gets `408`.
 - **Ephemeral Session Exchange (`POST /auth/session`):**
   - Exchange a verified bearer token (`Authorization: Bearer <tok>`, `X-Fes2-Token`, or JSON body `{"token": "<tok>"}` with `Content-Type: application/json`) via `POST /auth/session` for an ephemeral, TTL-bounded (`3600s`) `Set-Cookie: fes2_session=<ephemeral-id>; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600` response (`{"ok": true, "expires_in_secs": 3600}`).
   - `GET /auth/session` (and all non-`POST` methods) returns `405 Method Not Allowed` (`Allow: POST`) with no `Set-Cookie`.

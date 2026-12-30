@@ -2,7 +2,7 @@
 
 use crate::daemon::http::wire::{MAX_BODY_BYTES, MAX_HEADER_BYTES};
 use std::collections::BTreeMap;
-use std::io::{BufRead, Read};
+use std::io::{BufRead, ErrorKind, Read};
 
 type WireError = (u16, &'static str, String);
 
@@ -91,16 +91,21 @@ fn parse_chunk_size(line: &[u8]) -> Result<usize, WireError> {
     usize::from_str_radix(digits, 16).map_err(|_| too_large())
 }
 
-/// Appends `len` bytes to `body`, which may not grow past the body limit.
+/// Appends `len` bytes to `body`, which may not grow past the body limit. Memory is taken as the
+/// bytes arrive: `len` is only the sender's claim, made before anyone has checked its token.
 fn read_data<R: BufRead>(reader: &mut R, body: &mut Vec<u8>, len: usize) -> Result<(), WireError> {
     if len > MAX_BODY_BYTES - body.len() {
         return Err(too_large());
     }
-    let start = body.len();
-    body.resize(start + len, 0);
-    reader
-        .read_exact(&mut body[start..])
-        .map_err(|e| bad_request(&format!("incomplete HTTP body: {e}")))
+    let read = reader
+        .by_ref()
+        .take(len as u64)
+        .read_to_end(body)
+        .map_err(|e| read_failed(&e))?;
+    if read < len {
+        return Err(bad_request("incomplete HTTP body: unexpected EOF"));
+    }
+    Ok(())
 }
 
 /// Reads one line of chunk framing, which must end in CRLF within `limit` bytes.
@@ -110,7 +115,7 @@ fn read_line<R: BufRead>(reader: &mut R, limit: usize) -> Result<Vec<u8>, WireEr
         .by_ref()
         .take(limit as u64)
         .read_until(b'\n', &mut line)
-        .map_err(|e| bad_request(&format!("incomplete HTTP body: {e}")))?;
+        .map_err(|e| read_failed(&e))?;
     if line.ends_with(b"\r\n") {
         Ok(line)
     } else if line.len() < limit && !line.ends_with(b"\n") {
@@ -118,6 +123,18 @@ fn read_line<R: BufRead>(reader: &mut R, limit: usize) -> Result<Vec<u8>, WireEr
     } else {
         Err(bad_request("malformed or oversized HTTP chunk framing"))
     }
+}
+
+/// A read timeout is reported as `WouldBlock` on Unix and `TimedOut` on Windows.
+fn read_failed(err: &std::io::Error) -> WireError {
+    if [ErrorKind::WouldBlock, ErrorKind::TimedOut].contains(&err.kind()) {
+        return (
+            408,
+            "Request Timeout",
+            "timed out waiting for the rest of the HTTP body".to_owned(),
+        );
+    }
+    bad_request(&format!("incomplete HTTP body: {err}"))
 }
 
 fn bad_request(msg: &str) -> WireError {
@@ -130,4 +147,59 @@ fn too_large() -> WireError {
         "Payload Too Large",
         "HTTP body exceeds 4 MiB limit".to_owned(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufReader, Error};
+
+    /// A client that sends `sent`, then nothing more until the socket's read timeout.
+    struct Stalled<'a> {
+        sent: &'a [u8],
+        kind: ErrorKind,
+    }
+
+    impl Read for Stalled<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.sent.is_empty() {
+                return Err(Error::from(self.kind));
+            }
+            self.sent.read(buf)
+        }
+    }
+
+    #[test]
+    fn a_claimed_length_takes_no_memory_before_the_bytes_arrive() {
+        let mut body = Vec::new();
+        let mut reader: &[u8] = b"abc";
+        let err = read_data(&mut reader, &mut body, MAX_BODY_BYTES).unwrap_err();
+        assert_eq!(err.0, 400, "{err:?}");
+        assert!(body.capacity() < 64 * 1024, "{} bytes", body.capacity());
+    }
+
+    #[test]
+    fn a_body_is_read_up_to_its_length_and_no_further() {
+        let mut reader: &[u8] = b"abcdef";
+        let body = read_body(&mut reader, BodyFraming::Length(4)).unwrap();
+        assert_eq!((body.as_slice(), reader), (&b"abcd"[..], &b"ef"[..]));
+    }
+
+    #[test]
+    fn a_stalled_body_gets_408() {
+        let cases: [(BodyFraming, &[u8]); 4] = [
+            (BodyFraming::Length(9), b"abc"),
+            (BodyFraming::Chunked, b""),
+            (BodyFraming::Chunked, b"9\r\nabc"),
+            (BodyFraming::Chunked, b"3\r\nabc\r\n0\r\n"),
+        ];
+        for kind in [ErrorKind::WouldBlock, ErrorKind::TimedOut] {
+            for (framing, sent) in cases {
+                let mut reader = BufReader::new(Stalled { sent, kind });
+                let (status, reason, msg) = read_body(&mut reader, framing).unwrap_err();
+                assert_eq!((status, reason), (408, "Request Timeout"), "{msg}");
+                assert_eq!(msg, "timed out waiting for the rest of the HTTP body");
+            }
+        }
+    }
 }
