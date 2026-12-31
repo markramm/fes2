@@ -41,10 +41,7 @@ pub(crate) fn drop_copied_checks(
         if copied.is_empty() {
             continue;
         }
-        if let Some((sk, in_force)) = copied
-            .iter()
-            .find_map(|sk| Some((sk, other_value_in_force(before, &records, idx, item, sk)?)))
-        {
+        if let Some((sk, in_force)) = other_value_in_force(before, &records, idx, item, &copied) {
             return Err(replaced_check_error(before.field, idx, sk, in_force));
         }
         warnings.push(format!(
@@ -126,19 +123,30 @@ fn an_earlier_check_gave(
     })
 }
 
-/// The value in force for `subkey` of an item whose copied value differs from it. `None` when the
-/// patch edits the item: going back to content that was checked before puts the check of that
-/// content in force again, which is what the edit asks for. The order of the records does not
-/// matter, because a later one may be about other content or another source.
+/// A check key for which `item` differs from the value in force, with that value: of the ledger for
+/// a `copied` key, and of the file for the others. `None` when the patch edits the item: going back
+/// to content that was checked before puts the check of that content in force again, which is what
+/// the edit asks for. The order of the records does not matter, because a later one may be about
+/// other content or another source.
 fn other_value_in_force<'a>(
-    before: &BeforePatch<'_>,
+    before: &BeforePatch<'a>,
     records: &[Classified<'a>],
     idx: usize,
     item: &Value,
-    subkey: &str,
-) -> Option<&'a Value> {
+    copied: &[&'a String],
+) -> Option<(&'a String, &'a Value)> {
     same_items_in_file(before, item).next()?;
-    current_value(records, idx, subkey)
+    before.split_keys.iter().find_map(|sk| {
+        let other = if copied.contains(&sk) {
+            current_value(records, idx, sk)
+        } else if NOT_A_CHECK.contains(&sk.as_str()) {
+            None
+        } else {
+            let given = item.get(sk.as_str()).filter(|v| !v.is_null())?;
+            file_check(before, item, sk).filter(|v| !v.is_null() && !same_value(v, given))
+        };
+        Some((sk, other?))
+    })
 }
 
 /// The value the readers give for `subkey` of the new item at `idx`: that of the last record.

@@ -347,9 +347,15 @@ fn a_new_archive_url_does_not_make_a_copied_check_new() {
     list[0]["title"] = json!("changed");
     set_sources(&kb, list.clone()).unwrap();
     list[0]["archive_url"] = json!("https://archive.example/a");
-    set_sources(&kb, list).unwrap();
+    set_sources(&kb, list.clone()).unwrap();
     let file = kb.file();
     assert!(file.contains("archive_url"), "{file}");
+    assert!(!file.contains("verified"), "{file}");
+    // Nor does another one than the file has contradict a check.
+    list[0]["archive_url"] = json!("https://archive.example/b");
+    set_sources(&kb, list).unwrap();
+    let file = kb.file();
+    assert!(file.contains("https://archive.example/b"), "{file}");
     assert!(!file.contains("verified"), "{file}");
 }
 
@@ -456,4 +462,25 @@ fn a_first_check_is_kept_beside_a_record_that_no_reader_uses() {
     let s1 = json!({"id": "s1", "title": "A", "url": URL, "verified": true});
     set_sources(&kb, json!([s1])).unwrap();
     assert!(kb.file().contains("verified: true"), "{}", kb.file());
+}
+
+/// Only the file says otherwise. Writing one half of the check and dropping the other would lose
+/// who made it.
+#[test]
+fn a_known_check_is_not_split_when_the_file_has_another_value() {
+    let fields = &["sources[].verified", "sources[].verified_by"];
+    let changed = json!({"id": "s1", "title": "B", "url": URL});
+    for item_id in [None, Some("s1")] {
+        let kb = Kb::new(fields, &format!("{WITH_ID}    verified: true\n"));
+        let by_ann = json!({"verified": false, "verified_by": "ann"});
+        let mut rec = record_of_s1("r-1", item_id, by_ann);
+        rec["value_hash"] = json!(compute_item_value_hash("sources", &changed).unwrap());
+        kb.write_ledger(&[rec]);
+        let before = kb.file();
+        let s1 =
+            json!({"id": "s1", "title": "A", "url": URL, "verified": false, "verified_by": "ann"});
+        let err = set_sources(&kb, json!([s1])).unwrap_err();
+        assert_eq!(err.code, ErrorCode::MetaItemUnmatched);
+        assert_eq!(kb.file(), before);
+    }
 }
