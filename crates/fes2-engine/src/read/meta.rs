@@ -256,12 +256,14 @@ pub(crate) fn read_meta_with_status_and_warnings(
             }
         }
     }
+    let inlined = records_retired_by_inline(&recs);
     let mut latest_promoting_by_anchor: std::collections::HashMap<
         (String, Option<String>, Option<String>),
         String,
     > = std::collections::HashMap::new();
-    for rec in &recs {
+    for (idx, rec) in recs.iter().enumerate() {
         if rec.resolved
+            || inlined.contains_key(&idx)
             || !fes2_index::epistemic::is_promoting_verification_with_kbs(
                 rec,
                 policy,
@@ -279,7 +281,7 @@ pub(crate) fn read_meta_with_status_and_warnings(
                 .or_insert_with(|| rec.id.clone());
         }
     }
-    for (idx, marker_id) in records_retired_by_inline(&recs) {
+    for (idx, marker_id) in inlined {
         superseded_by
             .entry(recs[idx].id.clone())
             .or_insert_with(|| marker_id.to_owned());
