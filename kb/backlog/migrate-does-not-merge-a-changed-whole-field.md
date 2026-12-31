@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: high
 rank: 3
-status: accepted
+status: review
 ---
 
 # Migrating a changed whole field must not merge it with older records
