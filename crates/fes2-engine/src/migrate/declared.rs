@@ -18,8 +18,7 @@ use crate::migrate::schema_synth::{
 use crate::migrate::walk::{collect_markdown_files, rel_display};
 use crate::migrate::{DiscoveredKb, PreparedEntry, PreparedKb};
 use fes2_model::{
-    EntryKey, ErrorCode, FesError, KbSchema, MetaFieldDecl, MetaRecord, MigrateOutcome,
-    MigrateRequest,
+    EntryKey, ErrorCode, FesError, KbSchema, MetaRecord, MigrateOutcome, MigrateRequest,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -236,7 +235,15 @@ fn process_declared_file(
             return Ok(());
         }
     };
-    match extract_declared_for_file(&rel_path, &raw, existing_schema, (&kb.source_dir, dest_dir)) {
+    let read_ledger = |eid: &str| {
+        // Nothing moves into a ledger that two files share, so it is not read either.
+        if files_sharing_ledger(dup_id_groups, eid, &rel_display(&rel_path)).is_some() {
+            return Ok(Vec::new());
+        }
+        ledger_before_move((&kb.source_dir, dest_dir), eid)
+    };
+    let extracted = extract_declared_for_file(&rel_path, &raw, existing_schema, &read_ledger);
+    match extracted {
         Ok(res) => {
             let cur_rel = rel_display(&rel_path);
             if let Some(others) = files_sharing_ledger(dup_id_groups, &res.id, &cur_rel) {
@@ -303,7 +310,7 @@ fn extract_declared_for_file(
     rel_path: &Path,
     raw: &[u8],
     schema: Option<&KbSchema>,
-    dirs: (&Path, &Path),
+    read_ledger: &dyn Fn(&str) -> Result<Vec<MetaRecord>, FesError>,
 ) -> Result<DeclaredExtractResult, FesError> {
     let raw_str = std::str::from_utf8(raw).map_err(|e| {
         FesError::new(
@@ -347,17 +354,10 @@ fn extract_declared_for_file(
         });
     }
 
-    // Only a whole field is checked against the ledger, so other entries need not read theirs.
-    let has_whole = declared
-        .iter()
-        .any(|d| matches!(d, MetaFieldDecl::Whole(f) if fm_map.contains_key(f)));
-    let ledger = if has_whole {
-        ledger_before_move(dirs, &eid)?
-    } else {
-        Vec::new()
-    };
     let mut extracted =
-        extract_declared_meta_beside_ledger((&eid, &etype), raw_str, &fm_map, &declared, &ledger)?;
+        extract_declared_meta_beside_ledger((&eid, &etype), raw_str, &fm_map, &declared, &|| {
+            read_ledger(&eid)
+        })?;
     extracted.fm_bytes_before = fm_bytes_before;
     Ok(extracted)
 }

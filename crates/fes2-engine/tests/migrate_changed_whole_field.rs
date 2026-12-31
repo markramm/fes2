@@ -163,3 +163,29 @@ fn a_ledger_that_cannot_be_read_stops_the_migration() {
         assert_eq!(kb.file(), file);
     }
 }
+
+/// An unreadable ledger matters only to an entry that would move something into it.
+#[test]
+fn a_ledger_nothing_moves_into_is_not_read() {
+    for fields in ["log: ~\n", "log: []\n", "log: [x]\nmetadata:\n  log: [x]\n"] {
+        let kb = Kb::new(&["log"], fields);
+        std::fs::create_dir_all(kb.root.join(".kb/meta/n1.jsonl")).unwrap();
+        let other = "---\nid: n2\ntype: note\ntitle: Other\nlog: [x]\n---\nBody.\n";
+        std::fs::write(kb.root.join("n2.md"), other).unwrap();
+        let file = kb.file();
+        let out = kb.migrate();
+        assert_eq!(out.moved_fields["log"], 1, "{fields}");
+        assert_eq!(kb.file(), file);
+    }
+}
+
+#[test]
+fn a_ledger_that_two_files_share_is_not_read() {
+    let kb = Kb::new(&["log"], "log: [x]\n");
+    std::fs::create_dir_all(kb.root.join(".kb/meta/n1.jsonl")).unwrap();
+    std::fs::copy(kb.root.join("n1.md"), kb.root.join("copy.md")).unwrap();
+    let file = kb.file();
+    let out = kb.migrate();
+    assert_eq!(out.skipped.len(), 2, "{:?}", out.warnings);
+    assert_eq!(kb.file(), file);
+}
