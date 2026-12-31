@@ -28,6 +28,10 @@ For the maintainer to decide:
 - Refuse when the index still has the id in an unreadable KB, and name that KB. This misses entries that were never indexed.
 - Or refuse every write by bare id while a writable KB cannot be read. This is safe, but stops edits that are not in doubt.
 
+## Decision
+
+The second option, by the maintainer on 2026-12-31: refuse every write by bare id while a writable KB cannot be read, and name that KB. A write that names its KB (`--kb alpha` or `alpha:same`) still works. This matches the rule for writes without `--kb` from PR #76.
+
 ## Acceptance Criteria
 
 - Test: an id in both KBs, one unreadable: `patch`, `move` and `delete` without `--kb` are refused and change nothing; with `--kb alpha` or `alpha:same` they work.
