@@ -311,7 +311,7 @@ fn given_value<'a>(rec: &'a MetaRecord, field: &str, path: &[String]) -> Option<
         .filter(|v| !v.is_null())
 }
 
-fn root(key: &str) -> &str {
+pub(crate) fn root(key: &str) -> &str {
     key.split_once('.').map_or(key, |(field, _)| field)
 }
 

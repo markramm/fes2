@@ -79,6 +79,8 @@ Two `sources[]` items may share a `url`, as when one page is cited twice. Every 
 
 ## 2. Companion Filename Encoding (`<kb>/.kb/meta/<encoded>.jsonl`)
 
+The entry ID is the text of the file's `id:`. A number or a boolean counts as its text: `id: 2024` is the ID `2024`, with the ledger `2024.jsonl`. A number is written in its plain form, so `id: 0x10` is `16` and `id: 1.50` is `1.5`; quote the ID to keep it as typed. A file with no `id:` takes its ID from its path.
+
 Every entry ID `raw` (UTF-8 string) maps deterministically to a single flat filename directly under `<kb>/.kb/meta/`:
 
 ### 2.1 Direct Encoding (`len(utf8(raw)) <= 180` AND `len(utf8(direct)) + 6 <= 240`)

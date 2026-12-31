@@ -32,6 +32,8 @@ mod meta_tolerant_sync_and_delete_boundary;
 mod mtime_migration;
 #[path = "../nested_ref_edges.rs"]
 mod nested_ref_edges;
+#[path = "../numeric_id_upgrade.rs"]
+mod numeric_id_upgrade;
 #[path = "../protocol_edge_cases.rs"]
 mod protocol_edge_cases;
 #[path = "../protocol_projections.rs"]
