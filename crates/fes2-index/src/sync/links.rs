@@ -59,14 +59,8 @@ pub(crate) fn read_and_parse_md_for_sync(
             return Ok(None);
         }
     };
-    let explicit_id = parsed
-        .fields
-        .get("id")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let eid = match explicit_id {
-        Some(raw_id) => match EntryId::parse_lenient(raw_id) {
+    let eid = match EntryId::explicit_in(&parsed.fields) {
+        Some(raw_id) => match EntryId::parse_lenient(&raw_id) {
             Ok(id) => id,
             Err(err) => {
                 warnings.push(format!(

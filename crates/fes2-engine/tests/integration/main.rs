@@ -91,6 +91,8 @@ mod move_rewrites_links;
 mod moved_records_are_not_checks;
 #[path = "../nested_ref_lint_and_graph.rs"]
 mod nested_ref_lint_and_graph;
+#[path = "../numeric_entry_ids.rs"]
+mod numeric_entry_ids;
 #[path = "../optin_claims_edges.rs"]
 mod optin_claims_edges;
 #[path = "../optin_claims_engine.rs"]

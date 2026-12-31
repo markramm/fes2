@@ -63,11 +63,7 @@ pub(crate) fn compute_post_move_id(source_raw: &str, old_id: &str, new_rel_path:
         .ok()
         .is_some_and(|parsed| {
             parsed.key_spans.iter().any(|k| k.key == "id")
-                && parsed
-                    .fields
-                    .get("id")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|s| !s.trim().is_empty())
+                && EntryId::explicit_in(&parsed.fields).is_some()
         });
     if has_explicit_id {
         old_id.to_owned()

@@ -221,14 +221,7 @@ pub fn exec_meta_inline(
             let raw = handle.read_entry_raw(&rel_str)?;
             let fallback_id = fes2_model::EntryId::from_rel_path(&rel_str);
             let parsed = parse_entry_lenient(&raw, &fallback_id)?;
-            let eid_str = parsed
-                .fields
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&fallback_id)
-                .to_owned();
+            let eid_str = EntryId::of_entry(&parsed.fields, &rel_str);
             inline_single_entry(
                 handle,
                 (&eid_str, &rel_str),
@@ -488,14 +481,7 @@ fn inline_one_migrate_entry(
     let rel_str = rel_pb.to_string_lossy().replace('\\', "/");
     let fallback_id = fes2_model::EntryId::from_rel_path(&rel_str);
     let parsed = parse_entry_lenient(&raw, &fallback_id)?;
-    let eid_str = parsed
-        .fields
-        .get("id")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&fallback_id)
-        .to_owned();
+    let eid_str = EntryId::of_entry(&parsed.fields, &rel_str);
     let entry_type = parsed
         .fields
         .get("type")

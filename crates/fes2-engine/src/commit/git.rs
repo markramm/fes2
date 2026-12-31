@@ -307,10 +307,6 @@ fn read_git_blob_text(repo_root: &Path, spec: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-fn fallback_id_from_rel_path(rel_path: &str) -> String {
-    EntryId::from_rel_path(rel_path)
-}
-
 pub(crate) fn find_deleted_md_paths_for_id(
     scope: &KbGitScope<'_>,
     target_id: &str,
@@ -365,17 +361,13 @@ pub(crate) fn find_deleted_md_paths_for_id(
         let Some(raw) = blob_raw else {
             continue;
         };
-        let fallback_id = fallback_id_from_rel_path(rel_in_kb);
+        let fallback_id = EntryId::from_rel_path(rel_in_kb);
         let Ok(parsed) = parse_entry_lenient(&raw, &fallback_id) else {
             continue;
         };
-        let id_str = parsed
-            .fields
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(&fallback_id);
+        let id_str = EntryId::of_entry(&parsed.fields, rel_in_kb);
         let parsed_matches =
-            EntryId::parse_lenient(id_str).is_ok_and(|eid| eid.as_str() == target_id);
+            EntryId::parse_lenient(&id_str).is_ok_and(|eid| eid.as_str() == target_id);
         if id_str == target_id || parsed_matches {
             ensure_path_within_kb(scope.kb_canon, rel_in_kb)?;
             if x == 'D' || y == 'D' {

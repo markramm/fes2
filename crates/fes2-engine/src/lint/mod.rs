@@ -305,8 +305,13 @@ fn lint_kb_index_hygiene(
         if is_tombstoned_meta_file(handle, &meta_rel)? {
             continue;
         }
-        let live_id = index.entry_exists_case_insensitive(handle.name(), &entry_id);
-        let message = match &live_id {
+        let folded_id = index.entry_exists_case_insensitive(handle.name(), &entry_id);
+        let numeric_id = match folded_id {
+            Some(_) => None,
+            None => numeric_id_of_file(handle, index, &entry_id),
+        };
+        let live_id = folded_id.as_ref().or(numeric_id.as_ref());
+        let message = match live_id {
             Some(live) => format!(
                 "meta ledger belongs to '{entry_id}', but the entry's id is '{live}', so its records are not read"
             ),
@@ -320,10 +325,31 @@ fn lint_kb_index_hygiene(
             "orphan_meta",
             message,
         );
-        finding.hint = live_id.map(|live| keep_records_hint(&entry_id, &live));
+        finding.hint = folded_id
+            .map(|live| keep_records_hint(&entry_id, &live))
+            .or_else(|| numeric_id.map(|live| numeric_id_records_hint(&entry_id, &live)));
         findings.push(finding);
     }
     Ok(())
+}
+
+/// The id of the file `<path_id>.md` when its `id:` is a number or a boolean. FeS2 once named such
+/// an entry by its path, so a ledger of that name can hold its records.
+fn numeric_id_of_file(handle: &KbHandle, index: &SqliteIndex, path_id: &str) -> Option<String> {
+    let rel_path = format!("{path_id}.md");
+    let live_id = index.entry_id_by_rel_path(handle.name(), &rel_path)?;
+    let raw = handle.read_entry_raw(&rel_path).ok()?;
+    let parsed = parse_entry_lenient(&raw, path_id).ok()?;
+    let is_text = parsed.fields.get("id")?.is_string();
+    (!is_text).then_some(live_id)
+}
+
+fn numeric_id_records_hint(path_id: &str, live_id: &str) -> String {
+    let file = fes2_model::encode_meta_filename_str(live_id);
+    format!(
+        "Do not delete the records. Move the lines of this file to the end of `{file}`, or change \
+         the entry's id to `id: {path_id}`."
+    )
 }
 
 fn is_tombstoned_meta_file(handle: &KbHandle, meta_rel: &str) -> Result<bool, FesError> {

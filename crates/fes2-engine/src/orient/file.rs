@@ -432,12 +432,7 @@ fn build_file_hit(
         (t, parsed.body_str().trim().to_owned())
     };
 
-    let entry_id = parsed
-        .fields
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or(&fallback_id)
-        .to_owned();
+    let entry_id = EntryId::of_entry(&parsed.fields, rel_path);
     let is_indexed = index.entry_rel_path(handle.name(), &entry_id).as_deref() == Some(rel_path);
     let entry_ref = if is_indexed {
         format!("{}:{entry_id}", handle.name())

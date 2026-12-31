@@ -1,0 +1,154 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! An `id:` that YAML reads as a number or a boolean is still the entry's id, as text, for every
+//! command: `migrate`, `meta inline`, reads, `move` and `commit` (ADR-0055 4.1).
+
+use super::meta_inline_markers::Kb;
+use fes2_model::{
+    CommitRequest, EntryProjection, GetRequest, LintRequest, MetaInlineRequest, MigrateRequest,
+    MoveRequest, Outcome, Request,
+};
+use serde_json::json;
+
+/// How the file spells the id, and the id it gives.
+const IDS: [(&str, &str); 6] = [
+    ("2024", "2024"),
+    ("-3", "-3"),
+    ("0x10", "16"),
+    ("1.50", "1.5"),
+    ("1.0", "1.0"),
+    ("true", "true"),
+];
+
+fn kb_with_id(spelled: &str) -> Kb {
+    let kb = Kb::new(&["note"], "note: v\n");
+    kb.edit("id: n1", &format!("id: {spelled}"));
+    kb
+}
+
+fn get(kb: &Kb, id: &str) -> EntryProjection {
+    let Outcome::Entry(got) = kb
+        .engine()
+        .execute(Request::Get(GetRequest {
+            id: id.into(),
+            with_meta_fields: true,
+            ..Default::default()
+        }))
+        .unwrap_or_else(|e| panic!("get {id}: {}", e.message))
+    else {
+        panic!("expected Outcome::Entry");
+    };
+    *got
+}
+
+#[test]
+fn a_value_moved_out_of_an_entry_with_a_numeric_id_is_read_and_restored() {
+    for (spelled, id) in IDS {
+        let kb = kb_with_id(spelled);
+        let before = kb.file();
+        kb.migrate();
+        assert!(!kb.file().contains("note: v"), "{}", kb.file());
+        assert!(kb.root.join(format!(".kb/meta/{id}.jsonl")).is_file());
+
+        for handle in [id, "n1.md"] {
+            let got = get(&kb, handle);
+            assert_eq!(got.id, id);
+            assert_eq!(
+                got.meta_fields.unwrap().get("note"),
+                Some(&json!("v")),
+                "{handle}"
+            );
+        }
+
+        let out = kb.inline();
+        assert_eq!(out.entries_updated, 1, "id: {spelled}: {:?}", out.warnings);
+        assert_eq!(kb.file(), before);
+    }
+}
+
+#[test]
+fn inline_of_one_entry_and_migrate_inline_find_a_numeric_id() {
+    let kb = kb_with_id("2024");
+    let before = kb.file();
+    kb.migrate();
+    kb.inline_with(MetaInlineRequest {
+        id: Some("2024".into()),
+        ..Default::default()
+    });
+    assert_eq!(kb.file(), before);
+
+    let kb = kb_with_id("2024");
+    kb.migrate();
+    kb.migrate_with(MigrateRequest {
+        in_place: true,
+        inline: true,
+        ..Default::default()
+    });
+    assert_eq!(kb.file(), before);
+}
+
+#[test]
+fn a_moved_entry_keeps_its_numeric_id_and_its_ledger() {
+    let kb = kb_with_id("2024");
+    kb.migrate();
+    kb.engine()
+        .execute(Request::Move(MoveRequest {
+            id: "2024".into(),
+            new_rel_path: "sub/n2.md".into(),
+            force: true,
+            ..Default::default()
+        }))
+        .unwrap();
+    let got = get(&kb, "2024");
+    assert_eq!(got.path, "sub/n2.md");
+    assert_eq!(got.meta_fields.unwrap().get("note"), Some(&json!("v")));
+}
+
+#[test]
+fn commit_finds_a_deleted_file_by_its_numeric_id() {
+    let kb = kb_with_id("2024");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&kb.root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.name", "t"]);
+    git(&["config", "user.email", "t@example.com"]);
+    git(&["add", "kb.yaml", "n1.md"]);
+    git(&["commit", "-qm", "start"]);
+    std::fs::remove_file(kb.root.join("n1.md")).unwrap();
+    kb.engine()
+        .execute(Request::Commit(CommitRequest {
+            ids: vec!["2024".into()],
+            message: "remove 2024".into(),
+            kb: None,
+            dry_run: false,
+        }))
+        .unwrap();
+    assert_eq!(git(&["ls-files"]), "kb.yaml\n");
+}
+
+/// FeS2 once read `n1.md` with `id: 2024` as the entry `n1`, and wrote its records to `n1.jsonl`.
+#[test]
+fn lint_says_where_records_stored_under_the_path_belong() {
+    let kb = Kb::new(&["note"], "note: v\n");
+    kb.migrate();
+    kb.edit("id: n1", "id: 2024");
+    let Outcome::Lint(out) = kb
+        .engine()
+        .execute(Request::Lint(LintRequest::default()))
+        .unwrap()
+    else {
+        panic!("expected Outcome::Lint");
+    };
+    let found = out.findings.iter().find(|f| f.rule == "orphan_meta");
+    let found = found.unwrap_or_else(|| panic!("{:?}", out.findings));
+    assert!(found.message.contains("id is '2024'"), "{}", found.message);
+    let hint = found.hint.as_deref().unwrap();
+    assert!(hint.contains("`2024.jsonl`"), "{hint}");
+}
