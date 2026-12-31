@@ -466,21 +466,25 @@ fn link_and_hop_readers_enforce_via_kb_read_scope() -> TestResult {
         ]
     );
 
-    let hop_fwd_corp =
-        idx.step_relation_hop_in_scope("corp", &corp_schema, "holding", "owns", &corp_only);
+    let hop_fwd_corp = idx
+        .step_relation_hop_in_scope("corp", &corp_schema, "holding", "owns", &corp_only)
+        .unwrap();
     assert!(!hop_fwd_corp.contains(&EntryKey::new("corp", "isolated")));
     assert!(hop_fwd_corp.contains(&EntryKey::new("corp", "mid-co")));
 
-    let hop_fwd_full =
-        idx.step_relation_hop_in_scope("corp", &corp_schema, "holding", "owns", &full_scope);
+    let hop_fwd_full = idx
+        .step_relation_hop_in_scope("corp", &corp_schema, "holding", "owns", &full_scope)
+        .unwrap();
     assert!(hop_fwd_full.contains(&EntryKey::new("corp", "isolated")));
 
     // Inverse hop (`owned_via`) also enforces via_kb ReadScope.
-    let hop_inv_corp =
-        idx.step_relation_hop_in_scope("corp", &corp_schema, "isolated", "owned_via", &corp_only);
+    let hop_inv_corp = idx
+        .step_relation_hop_in_scope("corp", &corp_schema, "isolated", "owned_via", &corp_only)
+        .unwrap();
     assert!(hop_inv_corp.is_empty());
-    let hop_inv_full =
-        idx.step_relation_hop_in_scope("corp", &corp_schema, "isolated", "owned_via", &full_scope);
+    let hop_inv_full = idx
+        .step_relation_hop_in_scope("corp", &corp_schema, "isolated", "owned_via", &full_scope)
+        .unwrap();
     assert_eq!(hop_inv_full, vec![EntryKey::new("corp", "holding")]);
     Ok(())
 }

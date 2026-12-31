@@ -37,7 +37,12 @@ pub const KNOWN_PROTOCOLS: &[&str] = &[
 
 /// The one index read lint gates need, as a trait so this crate does not depend on `fes2-index`.
 pub trait LintIndexLookup {
-    fn scalar_field_value(&self, kb: &str, id: &str, field: &str) -> Option<String>;
+    fn scalar_field_value(
+        &self,
+        kb: &str,
+        id: &str,
+        field: &str,
+    ) -> Result<Option<String>, FesError>;
 }
 
 pub fn validate_schema_protocols(schema: &KbSchema) -> Result<(), FesError> {
@@ -235,10 +240,10 @@ pub fn lint_protocol_gates(
     rel_path: &str,
     tspec: &TypeSpec,
     parsed: &ParsedEntry,
-) -> Vec<LintFinding> {
+) -> Result<Vec<LintFinding>, FesError> {
     let mut findings = Vec::new();
     let Some(claimable) = tspec.protocols.claimable.as_ref().filter(|c| c.is_mapping) else {
-        return findings;
+        return Ok(findings);
     };
     let state_field = claimable.state.as_deref().unwrap_or("status");
     let current_state = parsed
@@ -257,18 +262,18 @@ pub fn lint_protocol_gates(
     };
 
     if !dispatchable.contains(&current_state) {
-        return findings;
+        return Ok(findings);
     }
 
     let Some(ready_gates) = claimable.board.as_ref().map(|b| &b.gates.ready) else {
-        return findings;
+        return Ok(findings);
     };
 
     for gate_str in ready_gates {
         if gate_str == "no_unresolved_blockers" {
             findings.extend(check_unresolved_blockers(
                 index, kb, id, rel_path, tspec, parsed,
-            ));
+            )?);
         } else if let Some(req_heading) = gate_str.strip_prefix("has_section:") {
             let slug = fes2_model::EntryId::slugify(req_heading);
             let has_heading = parsed
@@ -289,7 +294,7 @@ pub fn lint_protocol_gates(
             }
         }
     }
-    findings
+    Ok(findings)
 }
 
 fn check_unresolved_blockers(
@@ -299,7 +304,7 @@ fn check_unresolved_blockers(
     rel_path: &str,
     tspec: &TypeSpec,
     parsed: &ParsedEntry,
-) -> Vec<LintFinding> {
+) -> Result<Vec<LintFinding>, FesError> {
     let mut out = Vec::new();
     let claimable = tspec.protocols.claimable.as_ref().filter(|c| c.is_mapping);
     let default_state = tspec
@@ -318,12 +323,12 @@ fn check_unresolved_blockers(
         .get(blocked_by_field)
         .and_then(serde_json::Value::as_array);
     let Some(arr) = blockers else {
-        return out;
+        return Ok(out);
     };
     for item in arr.iter().filter_map(serde_json::Value::as_str) {
         let (target_kb, target_id) = fes2_model::split_entry_ref(item);
         let lookup_kb = target_kb.unwrap_or(kb);
-        if let Some(st) = index.scalar_field_value(lookup_kb, target_id, state_field) {
+        if let Some(st) = index.scalar_field_value(lookup_kb, target_id, state_field)? {
             if !tspec.is_status_settled(&st) {
                 out.push(LintFinding::new(
                     kb,
@@ -336,13 +341,13 @@ fn check_unresolved_blockers(
             }
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{lint_protocol_gates, validate_schema_protocols, LintIndexLookup};
-    use fes2_model::KbSchema;
+    use fes2_model::{FesError, KbSchema};
     use fes2_patch::parse_entry;
     use std::collections::BTreeMap;
 
@@ -351,10 +356,16 @@ mod tests {
     }
 
     impl LintIndexLookup for MockLookup {
-        fn scalar_field_value(&self, kb: &str, id: &str, field: &str) -> Option<String> {
-            self.fields
+        fn scalar_field_value(
+            &self,
+            kb: &str,
+            id: &str,
+            field: &str,
+        ) -> Result<Option<String>, FesError> {
+            Ok(self
+                .fields
                 .get(&(kb.to_owned(), id.to_owned(), field.to_owned()))
-                .cloned()
+                .cloned())
         }
     }
 
@@ -431,7 +442,8 @@ mod tests {
             "proposed".into(),
         );
         let lookup = MockLookup { fields };
-        let findings = lint_protocol_gates(&lookup, "sw", "task-2", "task-2.md", tspec, &parsed);
+        let findings =
+            lint_protocol_gates(&lookup, "sw", "task-2", "task-2.md", tspec, &parsed).unwrap();
         assert_eq!(findings.len(), 2);
         assert!(findings.iter().all(|f| f.rule == "claimable_ready_gate"));
     }
@@ -479,7 +491,8 @@ mod tests {
             "draft".into(),
         );
         let lookup = MockLookup { fields };
-        let findings = lint_protocol_gates(&lookup, "sw", "work-1", "work-1.md", tspec, &parsed);
+        let findings =
+            lint_protocol_gates(&lookup, "sw", "work-1", "work-1.md", tspec, &parsed).unwrap();
         assert_eq!(findings.len(), 1);
         assert!(findings[0].message.contains("other:dep-1"));
     }

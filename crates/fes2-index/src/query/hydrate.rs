@@ -7,6 +7,7 @@ use crate::query::protocol::ProtocolWherePlan;
 use crate::query::semantic::load_semantic_snippet;
 use crate::query::sort::CandidateRow;
 use crate::schema::sql::SqliteIndex;
+use crate::sql_read::find_row;
 use crate::sync::entry::sql_err;
 use crate::vector::chunker::DEFAULT_CHUNK_MAX_CHARS;
 use crate::vector::store::SemanticEntryHit;
@@ -125,9 +126,9 @@ pub(crate) fn materialize_hits_slice(
         } else {
             BTreeMap::new()
         };
-        let snippet = load_paged_snippet(index, &cand, sem_hit);
+        let snippet = load_paged_snippet(index, &cand, sem_hit)?;
         let body_truncated_by_model = if opts.check_model_truncation {
-            is_hit_body_truncated_by_model(index, &cand, sem_hit)
+            is_hit_body_truncated_by_model(index, &cand, sem_hit)?
         } else {
             false
         };
@@ -156,18 +157,17 @@ fn is_hit_body_truncated_by_model(
     index: &SqliteIndex,
     cand: &CandidateRow,
     sem_hit: Option<&SemanticEntryHit>,
-) -> bool {
+) -> Result<bool, FesError> {
     if sem_hit.is_some_and(|h| h.chunk_count > 1) {
-        return true;
+        return Ok(true);
     }
-    let body_text: String = index
-        .connection()
-        .query_row(
-            "SELECT body_text FROM idx_fts WHERE rowid = ?1",
-            params![cand.entry_rowid],
-            |r| r.get(0),
-        )
-        .unwrap_or_default();
+    let body_text: String = find_row(
+        index.connection(),
+        "SELECT body_text FROM idx_fts WHERE rowid = ?1",
+        params![cand.entry_rowid],
+        |r| r.get(0),
+    )?
+    .unwrap_or_default();
     let header_chars = match cand.summary.as_deref() {
         Some(s) if !s.trim().is_empty() => {
             format!("[{}/{}] {} — {}\n", cand.kb, cand.entry_type, cand.title, s)
@@ -181,7 +181,7 @@ fn is_hit_body_truncated_by_model(
     let body_budget = DEFAULT_CHUNK_MAX_CHARS
         .saturating_sub(header_chars)
         .max(200);
-    body_text.trim().chars().count() > body_budget
+    Ok(body_text.trim().chars().count() > body_budget)
 }
 
 fn batch_load_fields_json(
@@ -229,25 +229,21 @@ fn load_paged_snippet(
     index: &SqliteIndex,
     cand: &CandidateRow,
     sem_hit: Option<&SemanticEntryHit>,
-) -> Option<String> {
-    let conn = index.connection();
+) -> Result<Option<String>, FesError> {
     let entry_rowid = cand.entry_rowid;
-    let fts_snippet = cand.fts_expr.as_deref().filter(|e| !e.is_empty()).and_then(|expr| {
-        conn.query_row(
+    if let Some(expr) = cand.fts_expr.as_deref().filter(|e| !e.is_empty()) {
+        let snippet = find_row(
+            index.connection(),
             "SELECT snippet(idx_fts, 5, '[', ']', ' ... ', 18) FROM idx_fts WHERE idx_fts MATCH ?1 AND rowid = ?2",
             params![expr, entry_rowid],
             |r| r.get::<_, String>(0),
-        )
-        .ok()
-        .map(|s| fix_snippet_brackets(&s))
-    });
-    fts_snippet
-        .or_else(|| load_semantic_snippet(index, entry_rowid, sem_hit))
-        .or_else(|| {
-            if sem_hit.is_some() {
-                cand.summary.clone()
-            } else {
-                None
-            }
-        })
+        )?;
+        if let Some(raw) = snippet {
+            return Ok(Some(fix_snippet_brackets(&raw)));
+        }
+    }
+    let Some(hit) = sem_hit else {
+        return Ok(None);
+    };
+    Ok(load_semantic_snippet(index, entry_rowid, hit)?.or_else(|| cand.summary.clone()))
 }

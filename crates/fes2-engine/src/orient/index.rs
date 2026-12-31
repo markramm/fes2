@@ -33,11 +33,11 @@ pub(crate) fn exec_library_summary_orient(
                 h,
                 &mut total_epistemic_counts,
             )?),
-            Err(_)
-                if req.from_index
-                    && scoped.find_unreadable(kb_name).is_some()
-                    && index_ref.has_indexed_kb(kb_name) =>
-            {
+            Err(err) => {
+                let from_index = req.from_index && scoped.find_unreadable(kb_name).is_some();
+                if !from_index || !index_ref.has_indexed_kb(kb_name)? {
+                    return Err(err);
+                }
                 used_index = true;
                 kbs.push(summarize_kb_from_index(
                     index_ref,
@@ -46,7 +46,6 @@ pub(crate) fn exec_library_summary_orient(
                     &mut total_epistemic_counts,
                 )?);
             }
-            Err(err) => return Err(err),
         }
     } else {
         for h in scoped.authorized_handles(Capability::Read) {
@@ -59,7 +58,7 @@ pub(crate) fn exec_library_summary_orient(
         }
         if req.from_index {
             for u in scoped.unreadable_kbs() {
-                if index_ref.has_indexed_kb(&u.kb) {
+                if index_ref.has_indexed_kb(&u.kb)? {
                     used_index = true;
                     kbs.push(summarize_kb_from_index(
                         index_ref,
@@ -73,7 +72,7 @@ pub(crate) fn exec_library_summary_orient(
     }
 
     let sections = if req.kb.is_none() {
-        collect_library_pack_cards(scoped, index_ref, &orient_scope)
+        collect_library_pack_cards(scoped, index_ref, &orient_scope)?
     } else {
         BTreeMap::new()
     };
@@ -126,9 +125,15 @@ pub(crate) fn resolve_profile_orient_entry<'a>(
                             )));
                         }
                     }
-                    Err(idx_err) if idx_err.code == ErrorCode::InvalidArgument => {
+                    Err(idx_err)
+                        if matches!(
+                            idx_err.code,
+                            ErrorCode::InvalidArgument | ErrorCode::IndexError
+                        ) =>
+                    {
                         return Err(idx_err);
                     }
+                    // Not in the index either: the first lookup says why.
                     Err(_) => {}
                 }
             }
@@ -375,7 +380,7 @@ fn populate_single_arg_sections(
     for (_, dst_kb, dst_id) in
         index.outgoing_links_in_scope(input.kb_name, input.clean_id, input.scope)?
     {
-        if let Some(hit) = load_hit_for_orient(scoped, index, input.scope, (&dst_kb, &dst_id), &[])
+        if let Some(hit) = load_hit_for_orient(scoped, index, input.scope, (&dst_kb, &dst_id), &[])?
         {
             push_budgeted_hit(
                 sections,
@@ -390,7 +395,7 @@ fn populate_single_arg_sections(
     for (_, src_kb, src_id) in
         index.incoming_links_in_scope(input.kb_name, input.clean_id, input.scope)?
     {
-        if let Some(hit) = load_hit_for_orient(scoped, index, input.scope, (&src_kb, &src_id), &[])
+        if let Some(hit) = load_hit_for_orient(scoped, index, input.scope, (&src_kb, &src_id), &[])?
         {
             push_budgeted_hit(
                 sections,
@@ -413,7 +418,7 @@ fn populate_single_arg_sections(
         (input.kb_name, &input.focal.title, &input.focal.fields),
         rem,
         sections,
-    );
+    )?;
     Ok(())
 }
 
@@ -423,9 +428,11 @@ pub(crate) fn load_hit_for_orient(
     scope: &ReadScope,
     (kb, id): (&str, &str),
     allowed_fields: &[String],
-) -> Option<EntryHit> {
-    let summary_row = index.get_entry_summary(kb, id)?;
-    let ep = compute_epistemic_summary(index, kb, id, scope).ok()?;
+) -> Result<Option<EntryHit>, FesError> {
+    let Some(summary_row) = index.get_entry_summary(kb, id)? else {
+        return Ok(None);
+    };
+    let ep = compute_epistemic_summary(index, kb, id, scope)?;
     let mut fields: BTreeMap<String, serde_json::Value> =
         serde_json::from_str(&summary_row.fields_json).unwrap_or_default();
     let schema_opt = scoped
@@ -436,7 +443,7 @@ pub(crate) fn load_hit_for_orient(
         !fes2_model::is_detail_field(schema_opt, &summary_row.entry_type, k)
             || allowed_fields.iter().any(|allowed| allowed == k)
     });
-    Some(EntryHit {
+    Ok(Some(EntryHit {
         entry_ref: format!("{kb}:{id}"),
         kb: kb.to_owned(),
         id: id.to_owned(),
@@ -451,7 +458,7 @@ pub(crate) fn load_hit_for_orient(
         fields,
         meta_fields: None,
         body_truncated_by_model: false,
-    })
+    }))
 }
 
 pub(crate) fn maybe_claim_orient_lease(

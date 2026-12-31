@@ -369,6 +369,7 @@ pub fn start_daemon_with_origins(
     }
     let session = engine.open_session()?;
     let read_session = session.open_read_session()?;
+    // An unreadable change log must not keep the daemon from starting; event ids then begin at 0.
     let startup_seq = session.latest_change_seq().unwrap_or(0);
     let lease_view = LeaseView::read(&session);
     let armed_watcher = arm_kb_watcher(&session.kb_root_map(), session.cache_dir());

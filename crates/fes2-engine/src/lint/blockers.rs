@@ -5,7 +5,7 @@ use crate::queue::rules::extract_blocked_by;
 use crate::queue::slots::{claimable_slots_for, ClaimableSlots};
 use crate::validate::LintValidationContext;
 use fes2_model::{
-    is_default_settled_status, split_entry_ref, Capability, LintFinding, LintSeverity,
+    is_default_settled_status, split_entry_ref, Capability, FesError, LintFinding, LintSeverity,
     StateMachineSpec, TypeSpec,
 };
 use fes2_patch::ParsedEntry;
@@ -20,19 +20,19 @@ pub(crate) fn lint_unclearable_blockers(
     tspec: &TypeSpec,
     parsed: &ParsedEntry,
     findings: &mut Vec<LintFinding>,
-) {
+) -> Result<(), FesError> {
     let Some(slots) = claimable_slots_for(tspec) else {
-        return;
+        return Ok(());
     };
     if !enforces_blockers(&slots) {
-        return;
+        return Ok(());
     }
     let status = parsed
         .fields
         .get(&slots.state_field)
         .and_then(Value::as_str);
     if status.is_some_and(|s| tspec.is_status_settled(s)) {
-        return;
+        return Ok(());
     }
     let fields: serde_json::Map<String, Value> = parsed
         .fields
@@ -42,7 +42,7 @@ pub(crate) fn lint_unclearable_blockers(
     let blocked_by = slots.blocked_by_field.as_str();
     for (field, only_work_items) in [(blocked_by, false), ("depends_on", true)] {
         for raw in extract_blocked_by(&fields, field) {
-            let Some(reason) = never_settles(vctx, &raw, only_work_items) else {
+            let Some(reason) = never_settles(vctx, &raw, only_work_items)? else {
                 continue;
             };
             let mut finding = LintFinding::new(
@@ -58,6 +58,7 @@ pub(crate) fn lint_unclearable_blockers(
             findings.push(finding);
         }
     }
+    Ok(())
 }
 
 fn enforces_blockers(slots: &ClaimableSlots) -> bool {
@@ -74,18 +75,21 @@ fn never_settles(
     vctx: &LintValidationContext<'_>,
     raw: &str,
     only_work_items: bool,
-) -> Option<String> {
+) -> Result<Option<String>, FesError> {
     let (kb_opt, target_id) = split_entry_ref(raw);
     let kb = kb_opt.unwrap_or_else(|| vctx.handle.name());
-    let target_kb = vctx
-        .scoped
-        .resolve_kb_for(Some(kb), Capability::Read)
-        .ok()?;
-    let summary = vctx.index.get_entry_summary(target_kb.name(), target_id)?;
+    let Ok(target_kb) = vctx.scoped.resolve_kb_for(Some(kb), Capability::Read) else {
+        return Ok(None);
+    };
+    let Some(summary) = vctx.index.get_entry_summary(target_kb.name(), target_id)? else {
+        return Ok(None);
+    };
     let etype = &summary.entry_type;
-    let tspec = target_kb.schema().get_type_spec(etype)?;
+    let Some(tspec) = target_kb.schema().get_type_spec(etype) else {
+        return Ok(None);
+    };
     if only_work_items && !is_work_item(Some(tspec)) {
-        return None;
+        return Ok(None);
     }
     let fields: serde_json::Map<String, Value> =
         serde_json::from_str(&summary.fields_json).unwrap_or_default();
@@ -97,7 +101,7 @@ fn never_settles(
         .or_else(|| sm.map(|m| m.field.as_str()))
         .unwrap_or("status");
     let state = fields.get(state_field).and_then(Value::as_str);
-    match (sm, state) {
+    Ok(match (sm, state) {
         (Some(sm), _) if sm.settled.is_empty() => {
             Some(format!("type '{etype}' declares no settled state"))
         }
@@ -108,7 +112,7 @@ fn never_settles(
             "type '{etype}' has no state that counts as settled"
         )),
         (Some(_) | None, Some(_) | None) => None,
-    }
+    })
 }
 
 /// An undeclared current state is a schema error reported elsewhere, so it is not judged here.

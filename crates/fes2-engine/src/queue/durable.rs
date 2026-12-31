@@ -398,7 +398,7 @@ pub(crate) fn maybe_release_durable_claim_after_manual_patch(
     let Some(prev_holder) = latest_durable_claim_meta_holder(handle, clean_id) else {
         return Ok(());
     };
-    let Some(summary) = index.get_entry_summary(kb, clean_id) else {
+    let Some(summary) = index.get_entry_summary(kb, clean_id)? else {
         return Ok(());
     };
     let Some(tspec) = handle.schema().get_type_spec(&summary.entry_type) else {

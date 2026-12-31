@@ -3,6 +3,7 @@
 //!
 //! A database written by a newer version is refused with an error, not downgraded.
 
+use crate::sql_read::{all_rows, row_exists};
 use fes2_model::{ErrorCode, FesError, INDEX_SCHEMA_VERSION, INDEX_SCHEMA_VERSION_BASE};
 use fes2_protocols::parse_temporal_bounds;
 use rusqlite::{params, Connection};
@@ -17,6 +18,7 @@ pub(crate) fn read_user_version(conn: &Connection) -> Result<i64, FesError> {
         })
 }
 
+/// Asks how SQLite was built. It reads nothing from the database, so an error is not damage.
 pub(crate) fn has_rtree_conn(conn: &Connection) -> bool {
     conn.query_row(
         "SELECT sqlite_compileoption_used('ENABLE_RTREE')",
@@ -155,15 +157,9 @@ fn ensure_fts_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
 }
 
 fn table_column_names(conn: &Connection, table: &str) -> Result<Vec<String>, FesError> {
-    let mut stmt = conn
-        .prepare(&format!("PRAGMA table_info({table})"))
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?;
-    let cols = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|err| FesError::new(ErrorCode::IndexError, err.to_string()))?
-        .filter_map(Result::ok)
-        .collect();
-    Ok(cols)
+    all_rows(conn, &format!("PRAGMA table_info({table})"), [], |row| {
+        row.get(1)
+    })
 }
 
 pub(crate) fn ensure_lease_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
@@ -190,13 +186,11 @@ pub(crate) fn ensure_lease_schema_upgraded(conn: &Connection) -> Result<(), FesE
 }
 
 fn ensure_edge_schema_upgraded(conn: &Connection) -> Result<(), FesError> {
-    let has_legacy: bool = conn
-        .query_row(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'idx_link'",
-            [],
-            |_| Ok(true),
-        )
-        .unwrap_or(false);
+    let has_legacy = row_exists(
+        conn,
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'idx_link'",
+        [],
+    )?;
     if has_legacy {
         conn.execute_batch(
             "DROP TABLE IF EXISTS idx_link;
