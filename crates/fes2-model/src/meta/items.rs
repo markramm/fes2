@@ -70,6 +70,18 @@ pub fn find_record_item(
     }
 }
 
+/// `true` when `rec` may have been about `item` before an edit. A source keeps its `id:` when its
+/// URL changes, so a record that names only a URL may have been about any source with an `id:`.
+pub fn may_be_about(field: &str, rec: &MetaRecord, item: &ItemKeys) -> bool {
+    match record_keys(field, rec) {
+        (Some(id), _) => item.id.as_deref().or(item.source_ref.as_deref()) == Some(id.as_str()),
+        (None, Some(source_ref)) => {
+            item.id.is_some() || item.source_ref.as_deref() == Some(source_ref)
+        }
+        (None, None) => false,
+    }
+}
+
 /// `true` when two records are about one item of the list `field` as it is now or once was: they
 /// name it by a common key and hold the same hash.
 pub fn same_record_item(field: &str, a: &MetaRecord, b: &MetaRecord) -> bool {

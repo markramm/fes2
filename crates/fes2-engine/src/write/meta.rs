@@ -7,6 +7,7 @@
 //!   split sub-keys.
 //! - Items whose JCS `sha256:` hash changed have old check keys moved out into a stale meta
 //!   record in `.kb/meta/<encoded>.jsonl` with a reported warning.
+//! - A check value copied from a record that is no longer in force is not written (`meta_copies`).
 //! - Existing items with meta that are missing from the incoming payload, or ambiguous same-key
 //!   duplicates without explicit `id:`, are refused with `ErrorCode::MetaItemUnmatched`.
 //!
@@ -16,6 +17,7 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::meta::{append_meta_record_line, next_meta_record_id};
 use crate::read::read_meta_with_status;
+use crate::write::meta_copies::{drop_copied_checks, BeforePatch};
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     closed_split_keys_for_field, compute_item_value_hash, extract_item_id, extract_list_item_key,
@@ -77,27 +79,34 @@ pub(crate) fn reconcile_patch_split_meta(
             reconciled_ops.push(op.clone());
             continue;
         }
-        let Some(Value::Array(existing_items)) = before_fields.get(field) else {
-            reconciled_ops.push(op.clone());
-            continue;
+        let existing_items = before_fields
+            .get(field)
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        let mut updated_val = if existing_items.is_empty() {
+            value.clone()
+        } else {
+            reconcile_list_field_set(
+                &ListReconcileCtx {
+                    field,
+                    actor,
+                    split_keys: &split_keys,
+                    field_meta_keys: &field_meta_keys,
+                    items_of_records: &items_of_records(field, existing_items, &active_records),
+                },
+                existing_items,
+                value,
+                &mut stale_records,
+                &mut warnings,
+            )?
         };
-        if existing_items.is_empty() {
-            reconciled_ops.push(op.clone());
-            continue;
-        }
-        let updated_val = reconcile_list_field_set(
-            &ListReconcileCtx {
-                field,
-                actor,
-                split_keys: &split_keys,
-                field_meta_keys: &field_meta_keys,
-                items_of_records: &items_of_records(field, existing_items, &active_records),
-            },
-            existing_items,
-            value,
-            &mut stale_records,
-            &mut warnings,
-        )?;
+        let before = BeforePatch {
+            field,
+            split_keys: &split_keys,
+            items: existing_items,
+            records: &active_records,
+        };
+        drop_copied_checks(&before, &mut updated_val, &mut warnings);
         reconciled_ops.push(PatchOp::Set {
             field: field.clone(),
             value: updated_val,
@@ -148,7 +157,7 @@ fn collect_active_item_meta_keys(field: &str, records: &[MetaRecord]) -> BTreeSe
     keys
 }
 
-fn is_record_of_field(field: &str, rec: &MetaRecord) -> bool {
+pub(crate) fn is_record_of_field(field: &str, rec: &MetaRecord) -> bool {
     rec.data.get("source_key").and_then(Value::as_str) == Some(field)
         || rec.target.strip_prefix("field:") == Some(field)
 }
@@ -531,7 +540,7 @@ fn items_of_records(field: &str, items: &[Value], records: &[MetaRecord]) -> BTr
         .collect()
 }
 
-fn effective_match_key(field: &str, item: &Value) -> Option<String> {
+pub(crate) fn effective_match_key(field: &str, item: &Value) -> Option<String> {
     if field.eq_ignore_ascii_case("sources") {
         extract_item_id(item).or_else(|| extract_list_item_key(field, item))
     } else {

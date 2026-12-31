@@ -300,5 +300,6 @@ A record written only to move values out of the entry file holds those values an
   - When replacing a list field that has declared split sub-keys or active item meta records:
     - **Same key, same JCS `sha256:` hash:** preserve existing in-file split sub-keys omitted from the incoming payload.
     - **Same key, different JCS `sha256:` hash:** strip old in-file check keys from the file, write them to `.kb/meta/` anchored to the old hash (making them stale), and report a warning in `WriteOutcome.warnings`.
+    - **A check value copied from an earlier record:** when the payload has a check value that an earlier record gave, no record in force gives it to that item, and the file does not have it, leave it out and report a warning. A caller that patches twice from one `meta_fields` read would otherwise write the old check onto the edited item.
     - **Missing existing item with meta, or ambiguous same-key duplicate without explicit `id:`:** refuse with **`META_ITEM_UNMATCHED`** instructing the caller to use item-level `PatchOp::Remove` (`--remove <field>=<source_ref|item_id>`) or add explicit `id:`.
   - Item-level `PatchOp::Remove` matches object list items by explicit `id:` or `source_ref` (not only whole-object equality).

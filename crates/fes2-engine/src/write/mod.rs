@@ -4,6 +4,7 @@ pub(crate) mod cas;
 pub(crate) mod delete_journal;
 pub(crate) mod lock;
 pub(crate) mod meta;
+pub(crate) mod meta_copies;
 pub(crate) mod move_links;
 pub(crate) mod move_locks;
 pub(crate) mod move_warnings;
