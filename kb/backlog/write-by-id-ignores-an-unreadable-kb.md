@@ -6,8 +6,8 @@ summary: "An id in two KBs is refused as ambiguous, but edits the readable copy 
 effort: S
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 1
+status: accepted
 touches:
   - fes2-engine
 tags:
