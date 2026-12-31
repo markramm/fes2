@@ -145,18 +145,54 @@ fn a_marker_retires_only_earlier_records_that_it_names() {
     assert_one_stale(&kb(&[marker("r-2", &["r-1"]), check("r-1", &before())]));
 }
 
-/// `r-1` replaced `r-0` when it was written. Marking `r-1` must not bring `r-0` back.
+/// `r-1` replaced `r-0` as the newer check of the same anchor. Once a marker retires `r-1`, `r-0`
+/// is the newest check left, so it is in force again and every reader says so.
 #[test]
-fn a_check_that_a_marked_one_replaced_stays_replaced() {
+fn a_check_counts_again_when_a_marker_retires_the_one_that_replaced_it() {
     let kb = kb(&[
-        check("r-0", &json!({"model": "m0"})),
-        check("r-1", &before()),
+        check("r-0", &now()),
+        check("r-1", &now()),
         marker("r-2", &["r-1"]),
     ]);
-    assert_no_stale_anchor(&kb);
+    assert_nothing_stale(&kb);
     let listed = meta_list(&kb, false);
-    assert_eq!(listed.records[0].verification_status, retired_by("r-1"));
+    assert_eq!(
+        listed.records[0].verification_status,
+        Some(VerificationStatus::Fresh)
+    );
     assert_eq!(listed.records[1].verification_status, retired_by("r-2"));
+    assert_eq!(listed.epistemic.state, EpistemicState::Verified);
+    assert_eq!(listed.epistemic.verified_anchors, 1);
+
+    kb.edit("agent_confidence: 0.5", "agent_confidence: 0.6");
+    assert_one_stale(&kb);
+    assert_eq!(meta_list(&kb, true).records[0].record.id, "r-0");
+    let kb_meta = kb.get().kb_meta.unwrap();
+    assert_eq!(kb_meta.stale, ["r-0"], "the readers agree");
+    assert_eq!(kb_meta.history, ["r-1", "r-2"]);
+}
+
+/// Only the newest check left counts, and a marker does not undo an explicit `supersedes`.
+#[test]
+fn a_marker_brings_back_only_the_newest_check_it_leaves() {
+    let kb_of_three = kb(&[
+        check("r-0", &json!({"model": "m0"})),
+        check("r-1", &now()),
+        check("r-2", &now()),
+        marker("r-3", &["r-2"]),
+    ]);
+    assert_no_stale_anchor(&kb_of_three);
+    let listed = meta_list(&kb_of_three, false);
+    assert_eq!(listed.records[0].verification_status, retired_by("r-1"));
+    assert_eq!(listed.epistemic.state, EpistemicState::Verified);
+
+    let mut newer = check("r-1", &now());
+    newer["supersedes"] = json!("r-0");
+    let explicit = kb(&[check("r-0", &before()), newer, marker("r-2", &["r-1"])]);
+    assert_nothing_stale(&explicit);
+    let listed = meta_list(&explicit, false);
+    assert_eq!(listed.records[0].verification_status, retired_by("r-1"));
+    assert_eq!(listed.epistemic.state, EpistemicState::Unverified);
 }
 
 /// History is neither current nor stale, so a marked check that still matches the file is not

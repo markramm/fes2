@@ -526,8 +526,9 @@ fn rejected_sources_non_positive_verdicts_and_redacted_state_dedup() -> TestResu
 }
 
 /// An index that an earlier release built holds anchor counts made while a moved record still
-/// counted as a check (`meta1`) or a record named by an `inlined` marker did (`meta2`). Its files
-/// are unchanged, so only the rule version can force a recount.
+/// counted as a check (`meta1`), a record named by an `inlined` marker did (`meta2`), or such a
+/// record still hid the older check it had replaced (`meta3`). Its files are unchanged, so only
+/// the rule version can force a recount.
 #[test]
 fn an_index_built_while_moved_records_counted_is_counted_again() -> TestResult {
     let tmp = TempDir::new()?;
@@ -554,7 +555,7 @@ fn an_index_built_while_moved_records_counted_is_counted_again() -> TestResult {
         "unchanged files are not recounted"
     );
 
-    for old in ["meta1", "meta2"] {
+    for old in ["meta1", "meta2", "meta3"] {
         idx.connection()
             .execute("UPDATE idx_entry SET verified_anchors = 1", [])?;
         idx.connection().execute(

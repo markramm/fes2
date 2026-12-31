@@ -230,7 +230,7 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
   - Any record where `data.source_key == "v1_snapshot"` or `data.source_key` begins with `"_"`.
   - Delete boundary records (`kind == "work_log"` and `verdict == "deleted"`).
   - Superseded records (any record whose `id` is referenced by a later active record's `supersedes`).
-  - Inlined records and `inlined` markers: a `work_log` record with `verdict == "inlined"` names plain string record IDs in `data.inlined` (non-string elements are ignored). Every named earlier record reads as `history` (never attached, never stale/orphaned/duplicate, never under `both`, supplies no value), and the `inlined` marker itself reads as `history`. `fes meta list` and `verification.state` give a named verification as `superseded` (by the marker's `id`), and it counts neither as a passed nor as a stale check in the epistemic state or `fes lint`.
+  - Inlined records and `inlined` markers: a `work_log` record with `verdict == "inlined"` names plain string record IDs in `data.inlined` (non-string elements are ignored). Every named earlier record reads as `history` (never attached, never stale/orphaned/duplicate, never under `both`, supplies no value), and the `inlined` marker itself reads as `history`. `fes meta list` and `verification.state` give a named verification as `superseded` (by the marker's `id`), and it counts neither as a passed nor as a stale check in the epistemic state or `fes lint`. Named records are retired first, and the newest check left for an anchor then counts: a check that a named one had replaced only by being newer is in force again, and can be fresh or stale. One retired by an explicit `supersedes` stays retired.
 
 #### A moved record is not a check
 
