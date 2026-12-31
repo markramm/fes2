@@ -108,7 +108,7 @@ impl Merge {
             .filter_map(|id| id.as_str().map(str::to_owned))
             .collect();
         let ids = held.iter().chain(source).map(|r| r.id.clone()).collect();
-        Self {
+        let mut merge = Self {
             held,
             live,
             source_ids,
@@ -123,7 +123,14 @@ impl Merge {
                 carried: false,
                 standing: BTreeMap::new(),
             },
-        }
+        };
+        // A record that already stands in for one of the source is not free to pair with another.
+        let taken: BTreeSet<usize> = source
+            .iter()
+            .filter_map(|rec| merge.latest_copy(rec))
+            .collect();
+        merge.unpaired.retain(|pos| !taken.contains(pos));
+        merge
     }
 
     /// Makes the value of `rec`, which is in force in the source, the one in force here.
@@ -172,7 +179,6 @@ impl Merge {
         };
         let id = self.held[pos].id.clone();
         if id != rec.id && self.live.remove(&id) {
-            self.unpaired.retain(|&p| p != pos);
             self.retired.push(id);
         }
         true

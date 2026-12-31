@@ -224,6 +224,28 @@ fn a_value_replaced_by_hand_in_the_source_leaves_the_output_too() {
     assert_eq!(meta(&out.get()), json!({"log": ["y", "x2"]}));
 }
 
+/// Equal items have equal records, so each needs its own one in the output.
+#[test]
+fn a_repeated_list_item_added_later_reaches_an_output_used_before() {
+    for (first, second, want) in [
+        ("log: [x]\n", "log: [x, x]\n", json!(["x", "x"])),
+        ("log: [y, y]\n", "log: [y, y, y]\n", json!(["y", "y", "y"])),
+    ] {
+        let kb = Kb::new(&["log"], first);
+        kb.migrate();
+        let out = Out::new(&kb);
+        out.migrate(true);
+        out.migrate(false);
+        kb.write(second);
+        kb.migrate();
+        out.migrate(false);
+        assert_eq!(meta(&out.get())["log"], want);
+        let ledger = out.ledger();
+        out.migrate(false);
+        assert_eq!(out.ledger(), ledger);
+    }
+}
+
 /// Here the output's own record comes from a second move there, not from an inline.
 #[test]
 fn a_value_moved_again_in_the_output_leaves_it_when_the_source_retires_it() {
