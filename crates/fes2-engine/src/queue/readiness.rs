@@ -8,8 +8,8 @@ use crate::validate::validate_entry_fields;
 use chrono::Utc;
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    is_default_settled_status, split_entry_ref, Capability, EntryId, EntryKey, MetaRecord,
-    QueueItem, TypeSpec,
+    is_default_settled_status, split_entry_ref, Capability, EntryId, EntryKey, FesError,
+    MetaRecord, QueueItem, TypeSpec,
 };
 use fes2_patch::parse_entry_lenient;
 
@@ -19,21 +19,21 @@ pub(crate) fn blocker_is_settled(
     collected: &CollectedQueue,
     bkb: &str,
     bid: &str,
-) -> bool {
+) -> Result<bool, FesError> {
     if let Some((btype, bstatus)) = collected.status_by_ref.get(&EntryKey::new(bkb, bid)) {
-        return collected
+        return Ok(collected
             .settled_by_type
             .get(&(bkb.to_owned(), btype.clone()))
             .map_or_else(
                 || is_default_settled_status(bstatus),
                 |settled| settled.iter().any(|s| s.eq_ignore_ascii_case(bstatus)),
-            );
+            ));
     }
     let Ok(blocker_kb) = scoped.resolve_kb_for(Some(bkb), Capability::Read) else {
-        return false;
+        return Ok(false);
     };
-    let Some(summary) = index.get_entry_summary(blocker_kb.name(), bid) else {
-        return false;
+    let Some(summary) = index.get_entry_summary(blocker_kb.name(), bid)? else {
+        return Ok(false);
     };
     let fields: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&summary.fields_json).unwrap_or_default();
@@ -50,10 +50,10 @@ pub(crate) fn blocker_is_settled(
         .and_then(serde_json::Value::as_str)
         .or_else(|| fields.get("status").and_then(serde_json::Value::as_str))
         .unwrap_or("open");
-    tspec.map_or_else(
+    Ok(tspec.map_or_else(
         || is_default_settled_status(bstatus),
         |spec| spec.is_status_settled(bstatus),
-    )
+    ))
 }
 
 /// Whether entries of this type are queue work items. Only these block through `depends_on`: other
@@ -68,22 +68,24 @@ pub(crate) fn dep_is_settled_or_absent(
     collected: &CollectedQueue,
     dkb: &str,
     did: &str,
-) -> bool {
+) -> Result<bool, FesError> {
     let key = EntryKey::new(dkb, did);
     if let Some((dtype, _)) = collected.status_by_ref.get(&key) {
         let is_work_item = collected
             .slots_by_type
             .contains_key(&(key.kb, dtype.clone()));
-        return !is_work_item || blocker_is_settled(scoped, index, collected, dkb, did);
+        return Ok(!is_work_item || blocker_is_settled(scoped, index, collected, dkb, did)?);
     }
     let Ok(dep_kb) = scoped.resolve_kb_for(Some(dkb), Capability::Read) else {
-        return true;
+        return Ok(true);
     };
-    let Some(summary) = index.get_entry_summary(dep_kb.name(), did) else {
-        return true;
+    let Some(summary) = index.get_entry_summary(dep_kb.name(), did)? else {
+        return Ok(true);
     };
-    !is_work_item(dep_kb.schema().get_type_spec(&summary.entry_type))
-        || blocker_is_settled(scoped, index, collected, dkb, did)
+    Ok(
+        !is_work_item(dep_kb.schema().get_type_spec(&summary.entry_type))
+            || blocker_is_settled(scoped, index, collected, dkb, did)?,
+    )
 }
 
 pub(crate) fn has_unresolved_blocker(
@@ -91,12 +93,12 @@ pub(crate) fn has_unresolved_blocker(
     collected: &CollectedQueue,
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
-) -> bool {
+) -> Result<bool, FesError> {
     for raw_blocker in &item.blocked_by {
         let (kb_opt, bid) = split_entry_ref(raw_blocker);
         let bkb = kb_opt.unwrap_or(&item.kb);
-        if !blocker_is_settled(scoped, index, collected, bkb, bid) {
-            return true;
+        if !blocker_is_settled(scoped, index, collected, bkb, bid)? {
+            return Ok(true);
         }
     }
     if let Some(deps) = collected
@@ -106,12 +108,12 @@ pub(crate) fn has_unresolved_blocker(
         for raw_dep in deps {
             let (kb_opt, did) = split_entry_ref(raw_dep);
             let dkb = kb_opt.unwrap_or(&item.kb);
-            if !dep_is_settled_or_absent(scoped, index, collected, dkb, did) {
-                return true;
+            if !dep_is_settled_or_absent(scoped, index, collected, dkb, did)? {
+                return Ok(true);
             }
         }
     }
-    false
+    Ok(false)
 }
 
 fn field_is_non_empty(val: &serde_json::Value) -> bool {
@@ -130,7 +132,7 @@ pub(crate) fn missing_board_gates(
     kb: &str,
     id: &str,
     gates: &[String],
-) -> Vec<String> {
+) -> Result<Vec<String>, FesError> {
     let checkable: Vec<&str> = gates
         .iter()
         .map(String::as_str)
@@ -142,19 +144,19 @@ pub(crate) fn missing_board_gates(
         })
         .collect();
     if checkable.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let Ok(handle) = scoped.resolve_kb_for(Some(kb), Capability::Read) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let Some(rel_path) = index.entry_rel_path(kb, id) else {
-        return Vec::new();
+    let Some(rel_path) = index.entry_rel_path(kb, id)? else {
+        return Ok(Vec::new());
     };
     let Ok(raw) = handle.read_entry_raw(&rel_path) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let Ok(parsed) = parse_entry_lenient(&raw, id) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let meta_records: Option<Vec<MetaRecord>> = checkable
         .iter()
@@ -200,43 +202,59 @@ pub(crate) fn missing_board_gates(
             }
         }
     }
-    missing
+    Ok(missing)
 }
 
-pub(crate) fn is_item_ready(
+/// The items of `collected` that can be pulled now.
+pub(crate) fn ready_items<'c>(
+    collected: &'c CollectedQueue,
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    include_future_retest: bool,
+) -> Result<Vec<&'c QueueItem>, FesError> {
+    let mut ready = Vec::new();
+    for item in &collected.items {
+        if is_item_ready(item, collected, scoped, index, include_future_retest)? {
+            ready.push(item);
+        }
+    }
+    Ok(ready)
+}
+
+fn is_item_ready(
     item: &QueueItem,
     collected: &CollectedQueue,
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     include_future_retest: bool,
-) -> bool {
+) -> Result<bool, FesError> {
     if item.lease.is_some() {
-        return false;
+        return Ok(false);
     }
     if collected
         .parked_by_ref
         .contains_key(&EntryKey::new(item.kb.clone(), item.id.clone()))
     {
-        return false;
+        return Ok(false);
     }
     if !include_future_retest
         && super::rules::future_retest_reason(item.retest_after.as_deref(), Utc::now().date_naive())
             .is_some()
     {
-        return false;
+        return Ok(false);
     }
     if collected
         .excluded_by_ref
         .contains_key(&EntryKey::new(item.kb.clone(), item.id.clone()))
     {
-        return false;
+        return Ok(false);
     }
     let slots_opt = collected
         .slots_by_type
         .get(&(item.kb.clone(), item.entry_type.clone()));
     let exclude_blocked = slots_opt.is_none_or(|s| s.exclusions.exclude_blocked);
-    if exclude_blocked && has_unresolved_blocker(item, collected, scoped, index) {
-        return false;
+    if exclude_blocked && has_unresolved_blocker(item, collected, scoped, index)? {
+        return Ok(false);
     }
     match slots_opt {
         Some(slots) => {
@@ -249,14 +267,16 @@ pub(crate) fn is_item_ready(
                 item,
                 slots,
                 indexed_claim,
-            ) {
-                return false;
+            )? {
+                return Ok(false);
             }
-            missing_board_gates(scoped, index, &item.kb, &item.id, &slots.ready_gates).is_empty()
+            let missing =
+                missing_board_gates(scoped, index, &item.kb, &item.id, &slots.ready_gates)?;
+            Ok(missing.is_empty())
         }
-        None => matches!(
+        None => Ok(matches!(
             item.disk_status.to_ascii_lowercase().as_str(),
             "accepted" | "open" | "ready"
-        ),
+        )),
     }
 }

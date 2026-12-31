@@ -9,7 +9,7 @@ use crate::queue::durable::{
 use crate::queue::slots::ClaimableSlots;
 use chrono::{DateTime, Utc};
 use fes2_index::{IndexedDurableClaim, SqliteIndex};
-use fes2_model::{Capability, QueueItem, TypeSpec};
+use fes2_model::{Capability, FesError, QueueItem, TypeSpec};
 
 pub(crate) struct IndexedClaimQuery<'a> {
     pub tspec: &'a TypeSpec,
@@ -120,12 +120,12 @@ pub(crate) fn item_status_and_claim_ready(
     item: &QueueItem,
     slots: &ClaimableSlots,
     indexed_claim: Option<&IndexedDurableClaim>,
-) -> bool {
+) -> Result<bool, FesError> {
     let mut disk_state = DiskClaimState::Unclaimed;
     if let Ok(handle) = scoped.resolve_kb_for(Some(&item.kb), Capability::Read) {
         if let Some(tspec) = handle.schema().get_type_spec(&item.entry_type) {
             let current_assignee =
-                index.scalar_field_value(&item.kb, &item.id, &slots.assignee_field);
+                index.scalar_field_value(&item.kb, &item.id, &slots.assignee_field)?;
             disk_state = inspect_indexed_claim_state(&IndexedClaimQuery {
                 tspec,
                 slots,
@@ -136,5 +136,9 @@ pub(crate) fn item_status_and_claim_ready(
             });
         }
     }
-    is_disk_status_claimable_for(slots, &item.disk_status, &disk_state)
+    Ok(is_disk_status_claimable_for(
+        slots,
+        &item.disk_status,
+        &disk_state,
+    ))
 }

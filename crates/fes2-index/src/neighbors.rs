@@ -6,11 +6,12 @@
 
 use crate::epistemic::compute_epistemic_summary;
 use crate::schema::sql::SqliteIndex;
+use crate::sql_read::all_rows;
 use fes2_model::param_bounds::{
     validate_neighbor_depth, validate_neighbor_direction, validate_neighbor_limit,
 };
 use fes2_model::{
-    EntryKey, ErrorCode, FesError, KbSchema, NeighborEdge, NeighborsRequest, ReadScope,
+    EntryKey, EpistemicState, FesError, KbSchema, NeighborEdge, NeighborsRequest, ReadScope,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -76,6 +77,10 @@ impl<'a> BfsState<'a> {
         self.limit.is_some_and(|lim| self.edges.len() >= lim)
     }
 
+    fn epistemic_state(&self, kb: &str, id: &str) -> Result<EpistemicState, FesError> {
+        compute_epistemic_summary(self.index, kb, id, self.query.scope).map(|s| s.state)
+    }
+
     fn expand_outgoing(
         &mut self,
         cur_kb: &str,
@@ -95,7 +100,7 @@ impl<'a> BfsState<'a> {
             }
             let in_scope = self.query.scope.contains(&dst_kb);
             let resolved_id = if in_scope {
-                self.index.resolve_edge_target(&dst_kb, &rel, &raw_dst_id)
+                self.index.resolve_edge_target(&dst_kb, &rel, &raw_dst_id)?
             } else {
                 None
             };
@@ -104,25 +109,22 @@ impl<'a> BfsState<'a> {
                 continue;
             }
             let resolved = resolved_id.is_some();
-            let title = resolved_id
-                .as_deref()
-                .and_then(|tid| self.index.entry_title(&dst_kb, tid));
-            let epistemic_state = resolved_id
-                .as_deref()
-                .and_then(|tid| {
-                    compute_epistemic_summary(self.index, &dst_kb, tid, self.query.scope).ok()
-                })
-                .map(|s| s.state);
+            let (title, epistemic_state) = match resolved_id.as_deref() {
+                Some(tid) => (
+                    self.index.entry_title(&dst_kb, tid)?,
+                    Some(self.epistemic_state(&dst_kb, tid)?),
+                ),
+                None => (None, None),
+            };
             let candidate_kbs: Vec<String> = if resolved || !in_scope {
                 Vec::new()
             } else {
-                let mut cands = BTreeSet::new();
-                for cand in
-                    self.index
-                        .resolve_link_target_across_scope(&dst_kb, &dst_id, self.query.scope)
-                {
-                    cands.insert(cand.kb);
-                }
+                let found = self.index.resolve_link_target_across_scope(
+                    &dst_kb,
+                    &dst_id,
+                    self.query.scope,
+                )?;
+                let cands: BTreeSet<String> = found.into_iter().map(|cand| cand.kb).collect();
                 cands.into_iter().collect()
             };
 
@@ -186,14 +188,11 @@ impl<'a> BfsState<'a> {
             if !self.matches_relation(&rel, &inv_rel) {
                 continue;
             }
-            let title = self.index.entry_title(&src_kb, &src_id);
+            let title = self.index.entry_title(&src_kb, &src_id)?;
             let resolved = title.is_some();
             let epistemic_state = resolved
-                .then(|| {
-                    compute_epistemic_summary(self.index, &src_kb, &src_id, self.query.scope).ok()
-                })
-                .flatten()
-                .map(|s| s.state);
+                .then(|| self.epistemic_state(&src_kb, &src_id))
+                .transpose()?;
 
             let hop = depth + 1;
             let via = (depth > 0).then(|| format!("{cur_kb}:{cur_id}"));
@@ -344,7 +343,12 @@ impl SqliteIndex {
     /// Resolves the target of an edge with relation `relation` to its entry `id`. A relative
     /// Markdown link names a file, so it resolves only to the entry stored at exactly that path;
     /// every other link goes through [`Self::resolve_link_target`].
-    pub fn resolve_edge_target(&self, kb: &str, relation: &str, raw: &str) -> Option<String> {
+    pub fn resolve_edge_target(
+        &self,
+        kb: &str,
+        relation: &str,
+        raw: &str,
+    ) -> Result<Option<String>, FesError> {
         if relation == crate::sync::body_links::MARKDOWN_LINK {
             self.entry_id_by_rel_path(kb, raw)
         } else {
@@ -353,7 +357,7 @@ impl SqliteIndex {
     }
 
     /// Resolves a link target (`id`, `subdir/id`, `subdir/stem.md`, `rel_path`, or case-folded match) to its indexed entry `id`.
-    pub fn resolve_link_target(&self, kb: &str, raw_id: &str) -> Option<String> {
+    pub fn resolve_link_target(&self, kb: &str, raw_id: &str) -> Result<Option<String>, FesError> {
         let trimmed = raw_id.trim();
         let clean = if trimmed.len() > 3
             && trimmed.as_bytes()[trimmed.len() - 3..].eq_ignore_ascii_case(b".md")
@@ -363,32 +367,34 @@ impl SqliteIndex {
             trimmed
         };
         if clean.is_empty() {
-            return None;
+            return Ok(None);
         }
-        if self.entry_exists(kb, clean) {
-            return Some(clean.to_owned());
+        if self.entry_exists(kb, clean)? {
+            return Ok(Some(clean.to_owned()));
         }
         let rel_with_md = format!("{clean}.md");
-        if let Some(found_id) = self
-            .id_by_rel_path(kb, &rel_with_md, clean)
-            .or_else(|| self.id_by_folded_id(kb, clean))
-            .or_else(|| self.id_by_folded_rel_path(kb, &rel_with_md, clean))
-        {
-            return Some(found_id);
+        if let Some(found_id) = self.id_by_rel_path(kb, &rel_with_md, clean)? {
+            return Ok(Some(found_id));
+        }
+        if let Some(found_id) = self.id_by_folded_id(kb, clean)? {
+            return Ok(Some(found_id));
+        }
+        if let Some(found_id) = self.id_by_folded_rel_path(kb, &rel_with_md, clean)? {
+            return Ok(Some(found_id));
         }
         if let Some((_, base)) = clean.rsplit_once('/') {
-            if self.entry_exists(kb, base) {
-                return Some(base.to_owned());
+            if self.entry_exists(kb, base)? {
+                return Ok(Some(base.to_owned()));
             }
-            if let Some(found_id) = self.id_by_folded_id(kb, base) {
-                return Some(found_id);
+            if let Some(found_id) = self.id_by_folded_id(kb, base)? {
+                return Ok(Some(found_id));
             }
             let slug = fes2_model::EntryId::slugify(base);
-            if slug != base && self.entry_exists(kb, &slug) {
-                return Some(slug);
+            if slug != base && self.entry_exists(kb, &slug)? {
+                return Ok(Some(slug));
             }
         }
-        None
+        Ok(None)
     }
 
     /// Resolves a bare link target across all readable KBs in `scope` excluding `source_kb`,
@@ -398,17 +404,17 @@ impl SqliteIndex {
         source_kb: &str,
         raw_id: &str,
         scope: &ReadScope,
-    ) -> Vec<EntryKey> {
+    ) -> Result<Vec<EntryKey>, FesError> {
         let mut matches = Vec::new();
         for kb in scope.kbs() {
             if kb == source_kb {
                 continue;
             }
-            if let Some(resolved_id) = self.resolve_link_target(&kb, raw_id) {
+            if let Some(resolved_id) = self.resolve_link_target(&kb, raw_id)? {
                 matches.push(EntryKey::new(kb, resolved_id));
             }
         }
-        matches
+        Ok(matches)
     }
 
     /// Returns `(kb, id)` pairs of entries referenced as parents via `subtask_of` or `parent`
@@ -421,30 +427,28 @@ impl SqliteIndex {
         if scope.is_empty() {
             return Ok(parents);
         }
-        let mut edge_stmt = self
-            .conn
-            .prepare(
-                "SELECT src_kb, dst_kb, dst_id, via_kb FROM idx_edge
-                 WHERE relation IN ('subtask_of', 'parent')",
-            )
-            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
-        for (src_kb, dst_kb, dst_id, via_kb) in edge_stmt
-            .query_map([], |r| {
+        let edges = all_rows(
+            &self.conn,
+            "SELECT src_kb, dst_kb, dst_id, via_kb FROM idx_edge
+             WHERE relation IN ('subtask_of', 'parent')",
+            [],
+            |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, Option<String>>(3)?,
                 ))
-            })
-            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
-            .filter_map(Result::ok)
-        {
+            },
+        )?;
+        for (src_kb, dst_kb, dst_id, via_kb) in edges {
             if scope.contains(&src_kb)
                 && scope.contains(&dst_kb)
                 && via_kb.as_deref().is_none_or(|v| scope.contains(v))
             {
-                let resolved = self.resolve_link_target(&dst_kb, &dst_id).unwrap_or(dst_id);
+                let resolved = self
+                    .resolve_link_target(&dst_kb, &dst_id)?
+                    .unwrap_or(dst_id);
                 parents.insert(EntryKey::new(dst_kb, resolved));
             }
         }
@@ -452,15 +456,10 @@ impl SqliteIndex {
             "SELECT kb, val_text FROM idx_field_scalar WHERE field IN ('subtask_of', 'parent')",
             "SELECT kb, item_text FROM idx_field_list WHERE field IN ('subtask_of', 'parent')",
         ] {
-            let mut stmt = self
-                .conn
-                .prepare(sql)
-                .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
-            for (src_kb, raw_val) in stmt
-                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-                .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?
-                .filter_map(Result::ok)
-            {
+            let values = all_rows(&self.conn, sql, [], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for (src_kb, raw_val) in values {
                 if !scope.contains(&src_kb) {
                     continue;
                 }
@@ -476,7 +475,7 @@ impl SqliteIndex {
                 let dst_kb = opt_kb.unwrap_or(&src_kb);
                 if !bare_id.is_empty() && scope.contains(dst_kb) {
                     let resolved = self
-                        .resolve_link_target(dst_kb, bare_id)
+                        .resolve_link_target(dst_kb, bare_id)?
                         .unwrap_or_else(|| bare_id.to_owned());
                     parents.insert(EntryKey::new(dst_kb.to_owned(), resolved));
                 }

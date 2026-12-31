@@ -51,25 +51,37 @@ pub(crate) fn validate_pull_orient_ready(
     Ok(())
 }
 
+/// The brief for the item that `lease` claims. An index that cannot be read leaves the brief out,
+/// with a warning: a worker told that the pull failed would pull again and hold two items.
 pub(crate) fn load_pull_orient(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
-    kb: &str,
-    id: &str,
     lease: &LeaseRecord,
     req: &QueuePullNextRequest,
+    warnings: &mut Vec<String>,
 ) -> Result<Option<Box<OrientOutcome>>, FesError> {
     let Some(profile) = req.orient_profile.as_deref().map(str::trim) else {
         return Ok(None);
     };
     let orient_req = OrientRequest {
-        kb: Some(kb.to_owned()),
+        kb: Some(lease.kb.clone()),
         profile: Some(profile.to_owned()),
-        id: Some(id.to_owned()),
+        id: Some(lease.id.clone()),
         budget_words: req.budget_words,
         ..OrientRequest::default()
     };
-    let mut out = exec_orient_read_only(scoped, index, &orient_req)?;
+    let mut out = match exec_orient_read_only(scoped, index, &orient_req) {
+        Ok(out) => out,
+        Err(err) if err.code == ErrorCode::IndexError => {
+            let (kb, id) = (&lease.kb, &lease.id);
+            warnings.push(format!(
+                "'{kb}:{id}' is claimed, but its brief could not be read: {}. Run `fes orient {profile} {kb}:{id}` to get it.",
+                err.message
+            ));
+            return Ok(None);
+        }
+        Err(err) => return Err(err),
+    };
     if out.lease.is_none() {
         out.lease = Some(lease.clone());
     }

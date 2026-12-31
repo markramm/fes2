@@ -9,6 +9,7 @@ pub(crate) mod racy;
 use crate::fs_scan::{collect_artifact_manifest_stat, collect_markdown_files, DiskFileStat};
 use crate::protocol::store::purge_kb_protocol_rows;
 use crate::schema::sql::SqliteIndex;
+use crate::sql_read::find_row;
 use crate::sync::entry::{delete_entry_rows, index_single_md_file, sql_err, MdSyncContext};
 use crate::sync::links::{
     begin_immediate_sync_tx, collect_prev_md_ids, collect_supported_meta_files,
@@ -70,7 +71,7 @@ impl SqliteIndex {
         let tx = begin_immediate_sync_tx(&mut self.conn)?;
         let known_kbs = collect_known_kbs(&tx, &pre_registered_kbs, src.kb_name)?;
         let schema_hash = compute_schema_hash(src.schema_raw, &known_kbs);
-        let prev_schema_hash = query_kb_schema_hash(&tx, src.kb_name);
+        let prev_schema_hash = query_kb_schema_hash(&tx, src.kb_name)?;
         let force_full = prev_schema_hash.as_deref() != Some(schema_hash.as_str());
         let mut prev_stats = load_stored_file_stats(&tx, src.kb_name)?;
         let scanned = md_files.iter().chain(&meta_files).chain(&manifest_stat);
@@ -184,7 +185,7 @@ fn is_ro_snapshot_unchanged(
 ) -> Result<bool, FesError> {
     let ro_known_kbs = collect_known_kbs(conn, pre_registered_kbs, src.kb_name)?;
     let ro_expected_hash = compute_schema_hash(src.schema_raw, &ro_known_kbs);
-    if query_kb_schema_hash(conn, src.kb_name).as_deref() != Some(ro_expected_hash.as_str()) {
+    if query_kb_schema_hash(conn, src.kb_name)?.as_deref() != Some(ro_expected_hash.as_str()) {
         return Ok(false);
     }
     let mut ro_stats = load_stored_file_stats(conn, src.kb_name)?;
@@ -275,13 +276,13 @@ fn sync_markdown_files(
     Ok(())
 }
 
-fn query_kb_schema_hash(conn: &Connection, kb_name: &str) -> Option<String> {
-    conn.query_row(
+fn query_kb_schema_hash(conn: &Connection, kb_name: &str) -> Result<Option<String>, FesError> {
+    find_row(
+        conn,
         "SELECT schema_hash FROM idx_kb_state WHERE kb = ?1",
         params![kb_name],
         |r| r.get(0),
     )
-    .ok()
 }
 
 fn collect_known_kbs(
@@ -451,7 +452,7 @@ fn resolve_meta_file_entry_id(
         return Ok(Some(stored_id.to_owned()));
     }
     if EntryId::is_hashed_meta_filename(fname) {
-        if let Some(matched) = resolve_hashed_meta_entry_id(tx, kb, fname) {
+        if let Some(matched) = resolve_hashed_meta_entry_id(tx, kb, fname)? {
             return Ok(Some(matched));
         }
     }

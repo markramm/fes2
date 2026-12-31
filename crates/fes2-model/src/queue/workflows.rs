@@ -245,7 +245,8 @@ pub struct QueuePullNextOutcome {
     pub lease: Option<LeaseRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orient: Option<Box<crate::OrientOutcome>>,
-    /// Set when other machines cannot see a lease in this reply.
+    /// Set when other machines cannot see a lease in this reply, or when the brief of the claimed
+    /// item could not be read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }

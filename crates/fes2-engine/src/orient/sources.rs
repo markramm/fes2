@@ -193,23 +193,23 @@ pub(crate) fn extract_direct_field_refs(
     focal_id: &str,
     raw_fields: &BTreeMap<String, Value>,
     field_name: &str,
-) -> Vec<EntryKey> {
+) -> Result<Vec<EntryKey>, FesError> {
     let Some(val) = raw_fields.get(field_name) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mut out = Vec::new();
     for raw_ref in extract_ref_values(val) {
         let (kb_opt, target) = split_entry_ref(&raw_ref);
         let tkb = kb_opt.unwrap_or(default_kb).to_owned();
         let resolved_id = index
-            .resolve_link_target(&tkb, target)
+            .resolve_link_target(&tkb, target)?
             .unwrap_or_else(|| target.to_owned());
         if tkb == default_kb && resolved_id == focal_id {
             continue;
         }
         out.push(EntryKey::new(tkb, resolved_id));
     }
-    out
+    Ok(out)
 }
 
 pub(crate) fn meta_record_words(item: &MetaRecordWithStatus) -> usize {

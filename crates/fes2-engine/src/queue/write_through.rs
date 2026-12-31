@@ -73,7 +73,7 @@ pub(crate) fn require_claimable_entry<'a>(
     clean_id: &str,
     rel_path: Option<&str>,
 ) -> Result<ClaimableEntryInfo<'a>, FesError> {
-    let summary = match (index.get_entry_summary(handle.name(), clean_id), rel_path) {
+    let summary = match (index.get_entry_summary(handle.name(), clean_id)?, rel_path) {
         (Some(s), Some(target)) if s.rel_path != target => {
             let abs = resolve_contained_md_path(handle, target, "queue")?;
             return Ok(load_live_entry_under_lock(handle, clean_id, target, &abs)?.1);

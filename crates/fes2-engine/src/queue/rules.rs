@@ -371,26 +371,27 @@ pub(crate) fn apply_queue_item_filters(
     } else {
         BTreeSet::new()
     };
-    items.retain(|item| {
+    let mut kept = Vec::with_capacity(items.len());
+    for item in std::mem::take(items) {
         let lower_id = item.id.to_ascii_lowercase();
-        if clean_prefixes.iter().any(|p| lower_id.starts_with(p)) {
-            return false;
+        let excluded = clean_prefixes.iter().any(|p| lower_id.starts_with(p))
+            || (leaf_only
+                && (lower_id.starts_with("epic-")
+                    || parent_targets.contains(&EntryKey::new(item.kb.clone(), item.id.clone()))
+                    || has_container_kind(index, &item)?));
+        if !excluded {
+            kept.push(item);
         }
-        if leaf_only {
-            if lower_id.starts_with("epic-") {
-                return false;
-            }
-            if parent_targets.contains(&EntryKey::new(item.kb.clone(), item.id.clone())) {
-                return false;
-            }
-            if let Some(kind) = index.scalar_field_value(&item.kb, &item.id, "kind") {
-                let k = kind.trim();
-                if k.eq_ignore_ascii_case("epic") || k.eq_ignore_ascii_case("milestone") {
-                    return false;
-                }
-            }
-        }
-        true
-    });
+    }
+    *items = kept;
     Ok(())
+}
+
+/// Whether the item's `kind` says that it only groups other items.
+fn has_container_kind(index: &SqliteIndex, item: &QueueItem) -> Result<bool, FesError> {
+    let kind = index.scalar_field_value(&item.kb, &item.id, "kind")?;
+    Ok(kind.is_some_and(|k| {
+        let k = k.trim();
+        k.eq_ignore_ascii_case("epic") || k.eq_ignore_ascii_case("milestone")
+    }))
 }

@@ -3,7 +3,7 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use fes2_index::SqliteIndex;
-use fes2_model::{Capability, EntryKey, ReadScope};
+use fes2_model::{Capability, EntryKey, FesError, ReadScope};
 use std::collections::BTreeSet;
 
 pub(crate) fn follow_relation_paths(
@@ -13,7 +13,7 @@ pub(crate) fn follow_relation_paths(
     start_handle: &KbHandle,
     start_id: &str,
     paths: &[String],
-) -> Vec<EntryKey> {
+) -> Result<Vec<EntryKey>, FesError> {
     let mut seen = BTreeSet::new();
     let mut ordered = Vec::new();
     let start = EntryKey::new(start_handle.name(), start_id);
@@ -26,8 +26,9 @@ pub(crate) fn follow_relation_paths(
                 let schema = scoped
                     .resolve_kb_for(Some(&cur.kb), Capability::Read)
                     .map_or_else(|_| start_handle.schema(), KbHandle::schema);
-                next_frontier
-                    .extend(index.step_relation_hop_in_scope(&cur.kb, schema, &cur.id, hop, scope));
+                next_frontier.extend(
+                    index.step_relation_hop_in_scope(&cur.kb, schema, &cur.id, hop, scope)?,
+                );
             }
             frontier = next_frontier.into_iter().collect();
         }
@@ -37,5 +38,5 @@ pub(crate) fn follow_relation_paths(
             }
         }
     }
-    ordered
+    Ok(ordered)
 }

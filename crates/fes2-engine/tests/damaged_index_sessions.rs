@@ -158,7 +158,9 @@ fn an_open_session_follows_an_index_another_process_rebuilt() {
     session.execute(sync).unwrap();
     let live = SqliteIndex::open_read_only(&db).unwrap();
     assert_eq!(
-        live.entry_id_by_rel_path("live", "n-4.md").as_deref(),
+        live.entry_id_by_rel_path("live", "n-4.md")
+            .unwrap()
+            .as_deref(),
         Some("n-4")
     );
 }

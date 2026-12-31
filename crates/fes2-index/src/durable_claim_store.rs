@@ -5,6 +5,7 @@
 //! entry's row whenever its ledger file changes.
 
 use crate::schema::sql::SqliteIndex;
+use crate::sql_read::find_row;
 use crate::sync::entry::{dt_to_sortable_ns, sql_err};
 use chrono::{DateTime, Utc};
 use fes2_model::{EntryId, EntryKey, FesError, MetaKind, MetaRecord};
@@ -226,13 +227,12 @@ pub(crate) fn reconcile_hashed_meta_owner(
     eid: &EntryId,
 ) -> Result<(), FesError> {
     let meta_rel = format!(".kb/meta/{}", eid.encoded_meta_filename());
-    let prev_id: Option<String> = tx
-        .query_row(
+    let prev_id: Option<String> = find_row(
+        tx,
             "SELECT entry_id FROM idx_file_stat WHERE kb = ?1 AND rel_path = ?2 AND kind IN ('meta', 'corrupt_meta')",
             params![kb, &meta_rel],
             |r| r.get(0),
-        )
-        .ok();
+        )?;
     let Some(old_id) = prev_id.filter(|old| old != eid.as_str()) else {
         return Ok(());
     };

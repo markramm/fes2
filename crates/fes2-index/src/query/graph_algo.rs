@@ -155,7 +155,7 @@ pub(crate) fn load_edges_with_via(
         let mut e = row.map_err(sql_err)?;
         if e.source_kind == crate::sync::body_links::MARKDOWN_LINK {
             // The edge names a file; walk to the entry stored there, or not at all.
-            let Some(id) = index.entry_id_by_rel_path(&e.dst_kb, &e.dst_id) else {
+            let Some(id) = index.entry_id_by_rel_path(&e.dst_kb, &e.dst_id)? else {
                 continue;
             };
             e.dst_id = id;
@@ -345,7 +345,7 @@ pub(crate) fn resolve_seeds(
         )
     };
     if let Some(kb) = kb_opt {
-        if !scope.contains(kb) || !index.entry_exists(kb, id) {
+        if !scope.contains(kb) || !index.entry_exists(kb, id)? {
             return Err(not_found());
         }
         return Ok(vec![EntryKey::new(kb, id)]);

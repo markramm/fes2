@@ -522,8 +522,7 @@ pub fn exec_delete(
     )?;
     if req.dry_run {
         let scope = scoped.read_scope();
-        let ep_state = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)
-            .map_or(EpistemicState::Unverified, |ep| ep.state);
+        let ep_state = compute_epistemic_summary(index, handle.name(), &clean_id, &scope)?.state;
         return Ok(WriteOutcome {
             library: scoped.library_name().to_owned(),
             entry_ref: format!("{}:{clean_id}", handle.name()),

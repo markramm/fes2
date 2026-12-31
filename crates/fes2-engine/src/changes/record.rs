@@ -214,7 +214,10 @@ pub(crate) fn dispatch_recording_changes(
                     seen.insert((w.kb.as_str(), w.path.as_str()));
                     for rw in &w.link_rewrites {
                         if seen.insert((rw.kb.as_str(), rw.path.as_str())) {
-                            let id = index.entry_id_by_rel_path(&rw.kb, &rw.path);
+                            // The write is on disk: log it by path if its id cannot be read.
+                            let id = index
+                                .entry_id_by_rel_path(&rw.kb, &rw.path)
+                                .unwrap_or_default();
                             list.push((
                                 "entry.patched",
                                 OwnChange {
