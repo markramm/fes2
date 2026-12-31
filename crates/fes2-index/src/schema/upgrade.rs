@@ -134,7 +134,32 @@ pub(crate) fn apply_legacy_schema_upgrades(conn: &Connection) -> Result<(), FesE
     ensure_fts_schema_upgraded(conn)?;
     ensure_vec_chunk_schema_upgraded(conn)?;
     ensure_durable_claim_schema_upgraded(conn)?;
+    reread_entries_without_a_text_id(conn)?;
     Ok(())
+}
+
+/// Before version 308, an entry whose `id:` is a number or a boolean was indexed under the id of
+/// its path. Makes the next sync read again each file whose indexed entry has no text `id`, and
+/// each file with no entry of its own because another held its id.
+fn reread_entries_without_a_text_id(conn: &Connection) -> Result<(), FesError> {
+    if read_user_version(conn)? >= 308 {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "UPDATE idx_file_stat SET mtime_ns = -1, racy_hash = ''
+         WHERE kind = 'md' AND NOT EXISTS (
+             SELECT 1 FROM idx_entry e
+             WHERE e.kb = idx_file_stat.kb AND e.id = idx_file_stat.entry_id
+               AND e.rel_path = idx_file_stat.rel_path
+               AND json_type(e.fields_json, '$.id') = 'text'
+         );",
+    )
+    .map_err(|err| {
+        FesError::new(
+            ErrorCode::IndexError,
+            format!("failed marking entries with a numeric id to be read again: {err}"),
+        )
+    })
 }
 
 fn ensure_fts_schema_upgraded(conn: &Connection) -> Result<(), FesError> {

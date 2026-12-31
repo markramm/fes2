@@ -18,7 +18,7 @@ use crate::migrate::schema_synth::{
 use crate::migrate::walk::{collect_markdown_files, rel_display};
 use crate::migrate::{DiscoveredKb, PreparedEntry, PreparedKb};
 use fes2_model::{
-    EntryKey, ErrorCode, FesError, KbSchema, MetaRecord, MigrateOutcome, MigrateRequest,
+    EntryId, EntryKey, ErrorCode, FesError, KbSchema, MetaRecord, MigrateOutcome, MigrateRequest,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -180,11 +180,7 @@ pub(crate) fn scan_duplicate_id_groups(
             continue;
         };
         let eid = match fes2_model::parse_yaml12_frontmatter(fm_str) {
-            Ok(fields) => fields
-                .get("id")
-                .and_then(value_as_trimmed_string)
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| fes2_model::EntryId::from_rel_path(&rel_display(rel_path))),
+            Ok(fields) => EntryId::of_entry(&fields, &rel_display(rel_path)),
             Err(_) => continue,
         };
         by_key
@@ -326,11 +322,7 @@ fn extract_declared_for_file(
         )
     })?;
     let fm_map = parse_yaml_frontmatter_jcs(fm_str, rel_path)?;
-    let eid = fm_map
-        .get("id")
-        .and_then(value_as_trimmed_string)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| fes2_model::EntryId::from_rel_path(&rel_path.to_string_lossy()));
+    let eid = EntryId::of_entry(&fm_map, &rel_display(rel_path));
     let etype = fm_map
         .get("type")
         .and_then(value_as_trimmed_string)
