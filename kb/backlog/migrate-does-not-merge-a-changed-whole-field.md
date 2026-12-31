@@ -4,8 +4,8 @@ title: Migrating a changed whole field must not merge it with older records
 type: backlog_item
 kind: bug
 priority: high
-rank: 0
-status: proposed
+rank: 3
+status: review
 ---
 
 # Migrating a changed whole field must not merge it with older records

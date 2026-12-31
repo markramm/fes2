@@ -19,7 +19,7 @@ pub fn exec_health(
     Ok(HealthOutcome {
         library: scoped.library_name().to_owned(),
         cache_db_path: scoped.cache_db_path().to_string_lossy().into_owned(),
-        total_entries: index.total_entries_in_scope(&scope),
+        total_entries: index.total_entries_in_scope(&scope)?,
         kbs: scope.kbs(),
         unreadable_kbs: scoped.unreadable_kbs(),
     })

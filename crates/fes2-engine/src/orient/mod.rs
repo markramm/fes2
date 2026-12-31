@@ -251,7 +251,7 @@ fn exec_profile_orient(
                 (handle.name(), &focal.title, &raw_focal_fields),
                 Some(budget.saturating_sub(used_words)),
                 &mut sections,
-            );
+            )?;
         }
     }
 
@@ -307,7 +307,7 @@ fn evaluate_profile_section(
             title: (!focal.title.is_empty()).then_some(focal.title),
             fields: focal.raw_fields,
         };
-        collect_pack_cards_for_section(scoped, index, scope, &card_focal, sec)
+        collect_pack_cards_for_section(scoped, index, scope, &card_focal, sec)?
     } else {
         let target_refs = resolve_section_targets(scoped, index, scope, focal, sec)?;
         let mut loaded = Vec::new();
@@ -315,7 +315,7 @@ fn evaluate_profile_section(
             if !scope.contains(&tkb) {
                 continue;
             }
-            if let Some(hit) = load_hit_for_orient(scoped, index, scope, (&tkb, &tid), &sec.keep) {
+            if let Some(hit) = load_hit_for_orient(scoped, index, scope, (&tkb, &tid), &sec.keep)? {
                 loaded.push(hit);
             }
         }
@@ -347,15 +347,8 @@ fn resolve_section_targets(
         "siblings" => {
             resolve_sibling_refs(index, scope, focal.handle, focal.id, focal.raw_fields, sec)
         }
-        "hubs" => Ok(resolve_hub_targets(scoped, index, scope, focal, sec)),
-        _ => Ok(follow_relation_paths(
-            scoped,
-            index,
-            scope,
-            focal.handle,
-            focal.id,
-            &sec.follow,
-        )),
+        "hubs" => resolve_hub_targets(scoped, index, scope, focal, sec),
+        _ => follow_relation_paths(scoped, index, scope, focal.handle, focal.id, &sec.follow),
     }
 }
 
@@ -365,14 +358,14 @@ fn resolve_hub_targets(
     scope: &ReadScope,
     focal: &FocalOrientCtx<'_>,
     sec: &OrientSectionSpec,
-) -> Vec<EntryKey> {
+) -> Result<Vec<EntryKey>, FesError> {
     let field_names = collect_hub_field_names(focal.handle, focal.entry_type, sec);
     let mut seen = BTreeSet::new();
     let mut ordered = Vec::new();
     for fname in field_names {
         if fname.contains("->") {
             for pair in
-                follow_relation_paths(scoped, index, scope, focal.handle, focal.id, &[fname])
+                follow_relation_paths(scoped, index, scope, focal.handle, focal.id, &[fname])?
             {
                 if seen.insert(pair.clone()) {
                     ordered.push(pair);
@@ -386,18 +379,18 @@ fn resolve_hub_targets(
             focal.id,
             focal.raw_fields,
             &fname,
-        ) {
+        )? {
             if seen.insert(pair.clone()) {
                 ordered.push(pair);
             }
         }
-        for pair in follow_relation_paths(scoped, index, scope, focal.handle, focal.id, &[fname]) {
+        for pair in follow_relation_paths(scoped, index, scope, focal.handle, focal.id, &[fname])? {
             if seen.insert(pair.clone()) {
                 ordered.push(pair);
             }
         }
     }
-    ordered
+    Ok(ordered)
 }
 
 fn scale_section_cap(cap: usize, req_budget: usize, profile_budget: usize, denom: usize) -> usize {

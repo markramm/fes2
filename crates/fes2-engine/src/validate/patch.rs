@@ -396,7 +396,7 @@ pub(crate) fn validate_link_targets_for_patch(
                     "Check the target KB prefix or pass --force to allow a forward link.",
                 ));
             }
-            if index.resolve_link_target(target_kb, raw_id).is_none() {
+            if index.resolve_link_target(target_kb, raw_id)?.is_none() {
                 let suggestion = build_missing_link_suggestion(
                     handle.name(),
                     dst_kb_opt.is_none(),
@@ -404,7 +404,7 @@ pub(crate) fn validate_link_targets_for_patch(
                     raw_id,
                     index,
                     &scope,
-                );
+                )?;
                 return Err(FesError::new(
                     ErrorCode::NotFound,
                     format!("link target '{target_kb}:{raw_id}' does not exist"),
@@ -418,7 +418,7 @@ pub(crate) fn validate_link_targets_for_patch(
                     target_types,
                     &serde_json::Value::String(trimmed.to_owned()),
                     &mut violations,
-                );
+                )?;
             }
         }
     }
@@ -440,29 +440,31 @@ fn build_missing_link_suggestion(
     raw_id: &str,
     index: &SqliteIndex,
     scope: &fes2_model::ReadScope,
-) -> String {
+) -> Result<String, FesError> {
     if is_bare {
-        let matches = index.resolve_link_target_across_scope(source_kb, raw_id, scope);
+        let matches = index.resolve_link_target_across_scope(source_kb, raw_id, scope)?;
         match matches.as_slice() {
             [EntryKey {
                 kb: other_kb,
                 id: resolved_id,
             }] => {
-                return format!(
+                return Ok(format!(
                     "Qualify as '{other_kb}:{resolved_id}', create '{target_kb}:{raw_id}' first, or pass --force to allow a forward link."
-                );
+                ));
             }
             many if many.len() > 1 => {
                 let cands: Vec<&str> = many.iter().map(|EntryKey { kb, .. }| kb.as_str()).collect();
-                return format!(
+                return Ok(format!(
                     "Disambiguate as '<kb>:{raw_id}' across [{}], or pass --force to allow a forward link.",
                     cands.join(", ")
-                );
+                ));
             }
             _ => {}
         }
     }
-    format!("Create '{target_kb}:{raw_id}' first or pass --force to allow a forward link.")
+    Ok(format!(
+        "Create '{target_kb}:{raw_id}' first or pass --force to allow a forward link."
+    ))
 }
 
 pub(crate) fn expand_template(

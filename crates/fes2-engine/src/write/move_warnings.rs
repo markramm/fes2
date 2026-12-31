@@ -26,7 +26,7 @@ pub(crate) fn move_warnings(
 ) -> Result<Vec<String>, FesError> {
     let mut out = Vec::new();
     out.extend(broken_frontmatter_refs(scoped, index, target, new_id)?);
-    out.extend(stranded_meta_ledger(index, target, new_id));
+    out.extend(stranded_meta_ledger(index, target, new_id)?);
     out.extend(assets_left_behind(target));
     Ok(out)
 }
@@ -49,18 +49,23 @@ fn broken_frontmatter_refs(
         if !readable.contains(r.kb.as_str()) {
             continue;
         }
-        let breaks = *broken.entry(r.target).or_insert_with_key(|written| {
-            link_target_names_entry(written, target.old_id, target.old_rel)
-                && !link_target_names_entry(written, new_id, target.new_rel)
-                && resolves_to_moved_file(index, target, written)
-        });
+        let breaks = match broken.get(&r.target) {
+            Some(known) => *known,
+            None => {
+                let breaks = link_target_names_entry(&r.target, target.old_id, target.old_rel)
+                    && !link_target_names_entry(&r.target, new_id, target.new_rel)
+                    && resolves_to_moved_file(index, target, &r.target)?;
+                broken.insert(r.target, breaks);
+                breaks
+            }
+        };
         if !breaks {
             continue;
         }
         let path = if r.kb == kb_name && r.id == target.old_id {
             target.new_rel.to_owned()
         } else {
-            index.entry_rel_path(&r.kb, &r.id).unwrap_or(r.id)
+            index.entry_rel_path(&r.kb, &r.id)?.unwrap_or(r.id)
         };
         found.insert(format!("{}:{path} ({})", r.kb, r.relation));
     }
@@ -81,21 +86,23 @@ fn stranded_meta_ledger(
     index: &SqliteIndex,
     target: &MoveTargetCtx<'_>,
     new_id: &str,
-) -> Option<String> {
-    let id_owner = index.entry_rel_path(target.handle.name(), target.old_id);
+) -> Result<Option<String>, FesError> {
+    let id_owner = index.entry_rel_path(target.handle.name(), target.old_id)?;
     if new_id == target.old_id || id_owner.as_deref() != Some(target.old_rel) {
-        return None;
+        return Ok(None);
     }
-    let old = EntryId::parse_lenient(target.old_id).ok()?;
+    let Ok(old) = EntryId::parse_lenient(target.old_id) else {
+        return Ok(None);
+    };
     if matches!(read_meta_file_bytes_safe(target.handle, &old), Ok(None)) {
-        return None;
+        return Ok(None);
     }
-    Some(format!(
+    Ok(Some(format!(
         "the meta records of '{}' stay in '.kb/meta/{}' and do not follow the entry to its new id '{new_id}'. {}",
         target.old_id,
         old.encoded_meta_filename(),
         keep_records_hint(target.old_id, new_id)
-    ))
+    )))
 }
 
 /// `![[pic.png]]` is looked up from the KB root, then beside the note, and cannot hold `..`.

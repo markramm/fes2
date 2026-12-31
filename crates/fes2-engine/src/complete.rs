@@ -179,6 +179,7 @@ fn complete_types(
 
     if ctx.cache_db_path.is_file() && !kb_names.is_empty() {
         if let Ok(index) = SqliteIndex::open_read_only(&ctx.cache_db_path) {
+            // The types the schemas declare are an answer without these.
             if let Ok(disk_types) = index.complete_entry_types(kb_names, prefix_lower, limit) {
                 for ty in disk_types {
                     seen.entry(ty).or_insert(None);

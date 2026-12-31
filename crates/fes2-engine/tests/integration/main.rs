@@ -21,6 +21,8 @@ mod commit_regressions;
 mod conformance_neighbors_external;
 #[path = "../cross_kb_sync.rs"]
 mod cross_kb_sync;
+#[path = "../damaged_index_reads.rs"]
+mod damaged_index_reads;
 #[path = "../damaged_index_sessions.rs"]
 mod damaged_index_sessions;
 #[path = "../dispatch_rules.rs"]
@@ -77,6 +79,8 @@ mod meta_symlink_utf8;
 mod meta_tolerant_and_delete_boundary;
 #[path = "../migrate.rs"]
 mod migrate;
+#[path = "../migrate_changed_whole_field.rs"]
+mod migrate_changed_whole_field;
 #[path = "../migrate_meta_ux.rs"]
 mod migrate_meta_ux;
 #[path = "../migrate_restates_records.rs"]

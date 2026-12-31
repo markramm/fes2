@@ -5,6 +5,7 @@
 //! - `query` answers searches; `neighbors` walks links; `read_ops` and `read_pool` serve reads.
 //! - `entry_lookup` finds one entry by its path, or by its id or path in any letter case.
 //! - `epistemic` derives each entry's state from its meta records.
+//! - `sql_read` runs a query so that a row that cannot be read is an error.
 //! - `protocol` holds the typed tables a schema binds fields to.
 //! - `vector` is the optional semantic search store (the `semantic` feature).
 //! - `recover` moves a damaged database aside so that a new one can be built.
@@ -30,6 +31,7 @@ pub mod read_pool;
 mod record_name;
 mod recover;
 pub mod schema;
+mod sql_read;
 pub mod sync;
 pub mod vector;
 

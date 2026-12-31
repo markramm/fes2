@@ -1,0 +1,1 @@
+A command that reads a damaged index page now rebuilds the index and answers from the new one. Before, some reads dropped the error: `fes lint` could report `checked=0 errors=0` and exit 0, `neighbors` could lose links and titles, and `query` could lose snippets.

@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 /// Inspects a SQLite file in read-only mode and returns the recorded KB root paths from
 /// `idx_kb_state`, or `None` when the file is not a FeS2 per-KB index database (for example
 /// `leases.db` or an unrelated database).
+///
+/// A file that cannot be read is also `None`: `fes cache gc` deletes only what it can identify.
 pub fn inspect_cache_db_kb_roots(db_path: &Path) -> Option<Vec<PathBuf>> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let _no_swap = lock_for_open(db_path);

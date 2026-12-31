@@ -4,8 +4,8 @@ title: Inline and reads must find the ledger of an entry with a numeric id
 type: backlog_item
 kind: bug
 priority: high
-rank: 0
-status: proposed
+rank: 5
+status: accepted
 ---
 
 # Inline and reads must find the ledger of an entry with a numeric id

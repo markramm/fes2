@@ -4,8 +4,8 @@ title: Migrate must keep ledger lines it cannot read
 type: backlog_item
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 2
+status: accepted
 ---
 
 # Migrate must keep ledger lines it cannot read

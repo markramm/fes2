@@ -5,6 +5,7 @@
 
 use crate::fs_scan::DiskFileStat;
 use crate::protocol::store::{delete_entry_protocol_rows, insert_protocol_projections};
+use crate::sql_read::find_row;
 use fes2_model::{
     EntryKey, EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldSpec, FieldType,
     KbSchema, MetaKind, MetaRecord, SupersededLayerIndex, VerificationStatus,
@@ -26,13 +27,12 @@ pub(crate) fn delete_entry_rows(
     id: &str,
     has_rtree: bool,
 ) -> Result<(), FesError> {
-    let existing_rowid: Option<i64> = tx
-        .query_row(
-            "SELECT entry_rowid FROM idx_entry WHERE kb = ?1 AND id = ?2",
-            params![kb, id],
-            |r| r.get(0),
-        )
-        .ok();
+    let existing_rowid: Option<i64> = find_row(
+        tx,
+        "SELECT entry_rowid FROM idx_entry WHERE kb = ?1 AND id = ?2",
+        params![kb, id],
+        |r| r.get(0),
+    )?;
     if let Some(rid) = existing_rowid {
         tx.execute("DELETE FROM idx_fts WHERE rowid = ?1", params![rid])
             .map_err(sql_err)?;
@@ -109,7 +109,7 @@ pub(crate) fn index_single_md_file(
     if !src.schema.has_unsupported_meta_format() && eid.uses_hashed_meta_filename() {
         crate::durable_claim_store::reconcile_hashed_meta_owner(tx, src.kb_name, &eid)?;
     }
-    if crate::sync::links::has_earlier_indexed_path(tx, src.kb_name, eid.as_str(), &f.rel_path) {
+    if crate::sync::links::has_earlier_indexed_path(tx, src.kb_name, eid.as_str(), &f.rel_path)? {
         return Ok(Some(eid.as_str().to_owned()));
     }
     if !deleted_ids.remove(eid.as_str()) {

@@ -128,11 +128,11 @@ pub(crate) fn collect_queue(
         active_leases,
         durable_claims,
     };
-    let blocked_flags: Vec<bool> = collected
+    let blocked_flags = collected
         .items
         .iter()
         .map(|i| has_unresolved_blocker(i, &collected, scoped, index))
-        .collect();
+        .collect::<Result<Vec<bool>, FesError>>()?;
     for (item, is_blocked) in collected.items.iter_mut().zip(blocked_flags) {
         item.blocked = is_blocked;
     }

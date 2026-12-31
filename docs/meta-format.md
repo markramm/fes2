@@ -280,6 +280,7 @@ A record written only to move values out of the entry file holds those values an
 - **Move-only-declared (`fes migrate`):**
   - Moves **only** fields/sub-keys declared in `kb.yaml` `meta_fields:`.
   - Leaves a mapping in the file, with a warning, when moving its declared sub-keys would empty it: the records would have no value to be checked against.
+  - Leaves a whole field in the file, with a warning, when the records already in force would make it read as another value: a list that lost, changed or reordered items, or a list that replaces a text value or a mapping. List-item records do not say which list they came from, so moving it would mix the two. The file's value is the one read, and the field is reported under `both`.
   - Reuses a record already in the ledger only while it is in force and is the one that gives the value. Any other move is a new record with its own `id`, so a value that returns after an inline is recorded again. With `--out` into a directory used before, records that only the output copy retired are in force again, because its entry files are replaced.
   - When a move changes a mapping's hash, restates the records that give its other sub-keys under the new hash, with `supersedes`.
   - A KB with no `meta_fields:` moves zero frontmatter fields, keeps `version:` unchanged (`1` stays `1`), and leaves untouched entry bytes identical.

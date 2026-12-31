@@ -71,7 +71,7 @@ pub(crate) fn ensure_unique_entry_id(
     index: &SqliteIndex,
     id: &str,
 ) -> Result<(), FesError> {
-    if let Some(existing) = index.entry_exists_case_insensitive(handle.name(), id) {
+    if let Some(existing) = index.entry_exists_case_insensitive(handle.name(), id)? {
         let msg = if existing == id {
             format!("entry '{id}' already exists in KB '{}'", handle.name())
         } else {
@@ -160,7 +160,7 @@ fn validate_entry_fields_inner(
                 validate_field_recursive(fname, fspec, val, permissive, &mut violations);
                 if violations.len() == before_len {
                     if let Some(ctx) = lint_ctx {
-                        check_ref_target_types(ctx, fname, fspec, val, &mut violations);
+                        check_ref_target_types(ctx, fname, fspec, val, &mut violations)?;
                     }
                 }
             }
@@ -202,10 +202,10 @@ fn check_ref_target_types(
     fspec: &FieldSpec,
     val: &serde_json::Value,
     violations: &mut Vec<FieldViolation>,
-) {
+) -> Result<(), FesError> {
     match fspec.field_type {
         FieldType::Ref | FieldType::RefList if !fspec.target_types.is_empty() => {
-            check_ref_values_against_targets(ctx, fname, &fspec.target_types, val, violations);
+            check_ref_values_against_targets(ctx, fname, &fspec.target_types, val, violations)?;
         }
         FieldType::Object if !fspec.properties.is_empty() => {
             if let Some(obj) = val.as_object() {
@@ -218,7 +218,7 @@ fn check_ref_target_types(
                                 prop_spec,
                                 prop_val,
                                 violations,
-                            );
+                            )?;
                         }
                     }
                 }
@@ -234,7 +234,7 @@ fn check_ref_target_types(
                             item_spec,
                             item_val,
                             violations,
-                        );
+                        )?;
                     }
                 }
             }
@@ -251,6 +251,7 @@ fn check_ref_target_types(
         | FieldType::RefList
         | FieldType::Any => {}
     }
+    Ok(())
 }
 
 fn check_item_ref_target_types(
@@ -259,7 +260,7 @@ fn check_item_ref_target_types(
     item_spec: &FieldItemSpec,
     val: &serde_json::Value,
     violations: &mut Vec<FieldViolation>,
-) {
+) -> Result<(), FesError> {
     match item_spec.item_type {
         FieldType::Ref | FieldType::RefList if !item_spec.target_types.is_empty() => {
             check_ref_values_against_targets(
@@ -268,7 +269,7 @@ fn check_item_ref_target_types(
                 &item_spec.target_types,
                 val,
                 violations,
-            );
+            )?;
         }
         FieldType::Object if !item_spec.properties.is_empty() => {
             if let Some(obj) = val.as_object() {
@@ -281,7 +282,7 @@ fn check_item_ref_target_types(
                                 prop_spec,
                                 prop_val,
                                 violations,
-                            );
+                            )?;
                         }
                     }
                 }
@@ -297,7 +298,7 @@ fn check_item_ref_target_types(
                             inner,
                             inner_val,
                             violations,
-                        );
+                        )?;
                     }
                 }
             }
@@ -314,6 +315,7 @@ fn check_item_ref_target_types(
         | FieldType::RefList
         | FieldType::Any => {}
     }
+    Ok(())
 }
 
 pub(crate) fn check_ref_values_against_targets(
@@ -322,14 +324,14 @@ pub(crate) fn check_ref_values_against_targets(
     target_types: &[String],
     val: &serde_json::Value,
     violations: &mut Vec<FieldViolation>,
-) {
+) -> Result<(), FesError> {
     let refs: Vec<&str> = match val {
         serde_json::Value::String(s) => vec![s.as_str()],
         serde_json::Value::Array(arr) => arr.iter().filter_map(serde_json::Value::as_str).collect(),
         serde_json::Value::Null
         | serde_json::Value::Bool(_)
         | serde_json::Value::Number(_)
-        | serde_json::Value::Object(_) => return,
+        | serde_json::Value::Object(_) => return Ok(()),
     };
     for raw_ref in refs {
         let (dst_kb_opt, raw_id) = split_entry_ref(raw_ref);
@@ -337,10 +339,10 @@ pub(crate) fn check_ref_values_against_targets(
         if !ctx.scope.contains(target_kb) {
             continue;
         }
-        let Some(resolved_id) = ctx.index.resolve_link_target(target_kb, raw_id) else {
+        let Some(resolved_id) = ctx.index.resolve_link_target(target_kb, raw_id)? else {
             continue;
         };
-        let Some(actual_type) = ctx.index.entry_type(target_kb, &resolved_id) else {
+        let Some(actual_type) = ctx.index.entry_type(target_kb, &resolved_id)? else {
             continue;
         };
         let target_handle = ctx
@@ -383,6 +385,7 @@ pub(crate) fn check_ref_values_against_targets(
             });
         }
     }
+    Ok(())
 }
 
 /// Validates directed `state_machine` transition rules when a state field changes on `patch`.

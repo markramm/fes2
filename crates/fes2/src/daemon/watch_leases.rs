@@ -82,7 +82,8 @@ impl LeaseChange {
 
 impl LeaseView {
     pub(crate) fn read(session: &EngineSession) -> Self {
-        // The log first: a row it misses belongs to a change the leases may not show yet.
+        // The log first: a row it misses belongs to a change the leases may not show yet. Unreadable,
+        // it counts as empty, and later looks then find every row new.
         let log_seq = session.latest_change_seq().unwrap_or(0);
         Self {
             leases: active_leases(session).unwrap_or_default(),
@@ -107,7 +108,8 @@ impl LeaseView {
             .collect()
     }
 
-    /// The row another process logged for a change to `key`, if it has.
+    /// The row another process logged for a change to `key`, if it has. `None` too when the log
+    /// cannot be read: the event then goes out without that row, rather than not at all.
     fn logged_row(&self, session: &EngineSession, key: &EntryKey) -> Option<u64> {
         let own = self.own_rows.get(key).copied().unwrap_or(0);
         session
