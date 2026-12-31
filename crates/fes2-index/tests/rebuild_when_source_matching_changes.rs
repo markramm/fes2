@@ -10,7 +10,7 @@ use tempfile::TempDir;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// An index built when a record of a source was matched by its URL alone counts a check of the
-/// second of two sources with one URL as stale (`meta2`, `meta3`). Its files are unchanged too.
+/// second of two sources with one URL as stale (`meta2` to `meta4`). Its files are unchanged too.
 #[test]
 fn an_index_built_when_sources_were_matched_by_url_alone_is_counted_again() -> TestResult {
     let tmp = TempDir::new()?;
@@ -43,7 +43,7 @@ fn an_index_built_when_sources_were_matched_by_url_alone_is_counted_again() -> T
     let mut idx = SqliteIndex::open_in_memory()?;
     idx.sync_kb(&src)?;
     let scope = ReadScope::from_kbs(["urls"]);
-    for old in ["meta2", "meta3"] {
+    for old in ["meta2", "meta3", "meta4"] {
         idx.connection().execute(
             "UPDATE idx_entry SET verified_anchors = 0, stale_anchors = 1",
             [],
