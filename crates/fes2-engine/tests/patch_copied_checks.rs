@@ -354,7 +354,7 @@ fn a_new_archive_url_does_not_make_a_copied_check_new() {
 }
 
 /// Going back to content that was checked before puts that older check in force again. The list is
-/// not old, so the edit is made, also when it is repeated.
+/// not old, so the edit is made. Sent once more it looks like a new check, and is refused.
 #[test]
 fn an_edit_that_goes_back_to_checked_content_is_not_refused() {
     let fields = &["sources[].verified", "sources[].verified_by"];
@@ -378,9 +378,10 @@ fn an_edit_that_goes_back_to_checked_content_is_not_refused() {
             assert_eq!(list[0]["verified"], true);
             list[0]["title"] = json!("A");
             assert_no_check_written(&kb, std::slice::from_ref(&list), "back");
-            if ledger[0]["data"]["verified"] == false {
-                assert_no_check_written(&kb, &[list], "back again");
-            }
+            let before = kb.file();
+            let err = set_sources(&kb, list).unwrap_err();
+            assert_eq!(err.code, ErrorCode::MetaItemUnmatched);
+            assert_eq!(kb.file(), before);
             let got = kb.get().meta_fields.unwrap()["sources"][0].clone();
             assert_eq!(got["verified_by"], "ann", "{got}");
         }
@@ -397,5 +398,62 @@ fn a_list_just_read_is_not_refused_for_a_record_that_no_reader_uses() {
     let read = kb.get().meta_fields.unwrap()["sources"].clone();
     assert_eq!(read[0]["verified"], true);
     set_sources(&kb, read).unwrap();
+    assert!(kb.file().contains("verified: true"), "{}", kb.file());
+}
+
+/// The source went back to content that Bob checked. Ann then checks it, with the result she had
+/// for the content in between. Her record is the later one, but Bob's is in force.
+#[test]
+fn a_check_of_restored_content_is_never_dropped_while_another_is_in_force() {
+    let fields = &["sources[].verified", "sources[].verified_by"];
+    let changed = json!({"id": "s1", "title": "B", "url": URL});
+    for item_id in [None, Some("s1")] {
+        let of_a = json!({"verified": true, "verified_by": "bob"});
+        let of_b = json!({"verified": false, "verified_by": "ann"});
+        let mut rec_b = record_of_s1("r-2", item_id, of_b);
+        rec_b["value_hash"] = json!(compute_item_value_hash("sources", &changed).unwrap());
+        // The second time the file already has a value of its own for one of the keys.
+        for in_file in ["", "    verified: true\n"] {
+            let kb = Kb::new(fields, &format!("{WITH_ID}{in_file}"));
+            kb.write_ledger(&[record_of_s1("r-1", item_id, of_a.clone()), rec_b.clone()]);
+            let before = kb.file();
+            let s1 = json!({"id": "s1", "title": "A", "url": URL, "verified": false, "verified_by": "ann"});
+            let err = set_sources(&kb, json!([s1])).unwrap_err();
+            assert_eq!(err.code, ErrorCode::MetaItemUnmatched);
+            assert_eq!(kb.file(), before);
+        }
+    }
+}
+
+/// `s1` was never edited. The later record with the same value is about the source beside it.
+#[test]
+fn a_check_is_not_dropped_because_of_a_later_record_of_another_source() {
+    let s2 = "  - id: s2\n    title: changed\n    url: https://example.org/a\n";
+    let kb = Kb::new(&["sources[].verified"], &format!("{WITH_ID}{s2}"));
+    let mut of_s2 = record("r-2", "checker", 1, "B");
+    of_s2["data"]["verified"] = json!(false);
+    of_s2["data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("source_index");
+    kb.write_ledger(&[record_of_s1("r-1", None, json!({"verified": true})), of_s2]);
+    let before = kb.file();
+    let mut list = kb.get().meta_fields.unwrap()["sources"].clone();
+    assert_eq!(list[0]["verified"], true);
+    list[0]["verified"] = json!(false);
+    let err = set_sources(&kb, list).unwrap_err();
+    assert_eq!(err.code, ErrorCode::MetaItemUnmatched);
+    assert_eq!(kb.file(), before);
+}
+
+/// No reader shows the value of a record without `source_key`, so nobody can have copied it.
+#[test]
+fn a_first_check_is_kept_beside_a_record_that_no_reader_uses() {
+    let kb = Kb::new(&["sources[].verified"], WITH_ID);
+    let mut rec = record_of_s1("r-1", Some("s1"), json!({"verified": true}));
+    rec["data"].as_object_mut().unwrap().remove("source_key");
+    kb.write_ledger(&[rec]);
+    let s1 = json!({"id": "s1", "title": "A", "url": URL, "verified": true});
+    set_sources(&kb, json!([s1])).unwrap();
     assert!(kb.file().contains("verified: true"), "{}", kb.file());
 }
