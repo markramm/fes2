@@ -312,3 +312,43 @@ fn a_source_checked_again_after_an_edit_keeps_the_whole_check() {
         assert!(file.contains("verified_by: bob"), "{file}");
     }
 }
+
+/// A client written in JavaScript sends `1` for the `1.0` it read. That is not a new check.
+#[test]
+fn a_number_written_in_another_way_is_still_a_copy() {
+    let fields = &["sources[].verified", "sources[].confidence"];
+    let old = json!({"verified": true, "confidence": 1.0});
+    for item_id in [None, Some("s1")] {
+        let kb = Kb::new(fields, WITH_ID);
+        kb.write_ledger(&[record_of_s1("r-1", item_id, old.clone())]);
+        let copy =
+            json!([{"id": "s1", "title": "A2", "url": URL, "verified": true, "confidence": 1}]);
+        set_sources(&kb, copy.clone()).unwrap();
+        set_sources(&kb, copy).unwrap();
+        let file = kb.file();
+        assert!(!file.contains("verified"), "{item_id:?}: {file}");
+        assert!(!file.contains("confidence"), "{item_id:?}: {file}");
+    }
+    // In force it stays, as any copied value does.
+    let kb = Kb::new(fields, WITH_ID);
+    kb.write_ledger(&[record_of_s1("r-1", None, old)]);
+    let same = json!([{"id": "s1", "title": "A", "url": URL, "verified": true, "confidence": 1}]);
+    set_sources(&kb, same).unwrap();
+    assert!(kb.file().contains("confidence: 1"), "{}", kb.file());
+}
+
+/// Where a page is archived says nothing about who checked it.
+#[test]
+fn a_new_archive_url_does_not_make_a_copied_check_new() {
+    let fields = &["sources[].verified", "sources[].archive_url"];
+    let kb = Kb::new(fields, WITH_ID);
+    kb.write_ledger(&[record_of_s1("r-1", None, json!({"verified": true}))]);
+    let mut list = kb.get().meta_fields.unwrap()["sources"].clone();
+    list[0]["title"] = json!("changed");
+    set_sources(&kb, list.clone()).unwrap();
+    list[0]["archive_url"] = json!("https://archive.example/a");
+    set_sources(&kb, list).unwrap();
+    let file = kb.file();
+    assert!(file.contains("archive_url"), "{file}");
+    assert!(!file.contains("verified"), "{file}");
+}

@@ -6,8 +6,8 @@
 
 use crate::write::meta::{effective_match_key, is_record_of_field};
 use fes2_model::{
-    compute_item_value_hash, extract_source_ref, find_record_item, live_meta_records, may_be_about,
-    ErrorCode, FesError, ItemKeys, MetaRecord, RecordItem,
+    compute_item_value_hash, extract_source_ref, find_record_item, jcs_serialize,
+    live_meta_records, may_be_about, ErrorCode, FesError, ItemKeys, MetaRecord, RecordItem,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -58,6 +58,15 @@ pub(crate) fn drop_copied_checks(
     Ok(())
 }
 
+/// Keys kept with the checks that do not say that someone checked the item. A new value for one of
+/// them does not make the values beside it a new check.
+const NOT_A_CHECK: &[&str] = &["archive_url", "found_by"];
+
+/// Compares as the ledger's hashes do, so that `1.0` and the `1` a client sends back are equal.
+fn same_value(a: &Value, b: &Value) -> bool {
+    a == b || matches!((jcs_serialize(a), jcs_serialize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
 /// The check keys of `item` whose values only a record that is not in force gave. Empty when the
 /// item holds a new check.
 fn copied_checks<'a>(
@@ -71,17 +80,24 @@ fn copied_checks<'a>(
         let Some(value) = item.get(sk.as_str()).filter(|v| !v.is_null()) else {
             continue;
         };
-        if current_value(records, idx, sk) == Some(value) {
+        if current_value(records, idx, sk).is_some_and(|v| same_value(v, value)) {
             continue;
         }
         let in_file = file_check(before, item, sk);
-        if in_file == Some(value) {
+        if in_file.is_some_and(|v| same_value(v, value)) {
             continue;
         }
-        let from_record = records
-            .iter()
-            .any(|r| r.rec.data.get(sk.as_str()) == Some(value) && r.may_be_about(before, item));
+        let from_record = records.iter().any(|r| {
+            r.rec
+                .data
+                .get(sk.as_str())
+                .is_some_and(|v| same_value(v, value))
+                && r.may_be_about(before, item)
+        });
         if !from_record {
+            if NOT_A_CHECK.contains(&sk.as_str()) {
+                continue;
+            }
             return Vec::new();
         }
         if in_file.is_none() {
