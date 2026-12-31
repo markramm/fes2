@@ -4,8 +4,8 @@
 
 use crate::meta_inline_markers::Kb;
 use fes2_model::{
-    compute_field_value_hash, EpistemicState, LintRequest, MetaListRequest, MetaOutcome, Outcome,
-    QueryRequest, Request, VerificationStatus, WhereClause,
+    compute_field_value_hash, EpistemicState, LintRequest, MetaAppendRequest, MetaKind,
+    MetaListRequest, MetaOutcome, Outcome, QueryRequest, Request, VerificationStatus, WhereClause,
 };
 use serde_json::{json, Value};
 
@@ -193,6 +193,40 @@ fn a_marker_brings_back_only_the_newest_check_it_leaves() {
     let listed = meta_list(&explicit, false);
     assert_eq!(listed.records[0].verification_status, retired_by("r-1"));
     assert_eq!(listed.epistemic.state, EpistemicState::Unverified);
+}
+
+/// Checking again clears the warning for every reader only if the new check supersedes the one in
+/// force, not the marked one.
+#[test]
+fn a_new_check_supersedes_the_one_in_force_and_not_the_marked_one() {
+    let kb = kb(&[
+        check("r-1", &before()),
+        check("r-2", &before()),
+        marker("r-3", &["r-2"]),
+    ]);
+    assert_one_stale(&kb);
+    kb.engine()
+        .execute(Request::MetaAppend(MetaAppendRequest {
+            kb: None,
+            id: "n1".into(),
+            author: "ana".into(),
+            kind: MetaKind::Verification,
+            target: "field:provenance".into(),
+            quote: None,
+            source_ref: Some("https://example.org/a".into()),
+            scope: None,
+            verdict: None,
+            resolved: false,
+            supersedes: None,
+            data: std::collections::BTreeMap::new(),
+            note: "Read the source again".into(),
+        }))
+        .unwrap();
+    let listed = meta_list(&kb, false);
+    assert_eq!(listed.records[3].record.supersedes.as_deref(), Some("r-1"));
+    assert_eq!(listed.epistemic.state, EpistemicState::Verified);
+    assert_nothing_stale(&kb);
+    assert!(kb.get().kb_meta.unwrap().stale.is_empty());
 }
 
 /// History is neither current nor stale, so a marked check that still matches the file is not
