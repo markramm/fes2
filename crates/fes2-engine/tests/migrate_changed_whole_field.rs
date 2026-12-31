@@ -3,7 +3,7 @@
 //! it read as another value (ADR-0055 3.2).
 
 use crate::meta_inline_markers::{frontmatter, Kb};
-use fes2_model::MigrateRequest;
+use fes2_model::{ErrorCode, MigrateRequest, Request};
 use serde_json::{json, Value};
 
 /// The value of `field` for a reader: the file's, or else the one both ledger views give.
@@ -140,4 +140,26 @@ fn an_output_directory_used_before_does_not_change_the_value() {
     assert_eq!(dry.warnings, out.warnings);
     let copy = std::fs::read_to_string(dest.join("n1.md")).unwrap();
     assert_eq!(frontmatter(&copy)["log"], json!(["y"]));
+}
+
+/// Without the ledger, nothing says whether the field may move, so the run stops.
+#[test]
+fn a_ledger_that_cannot_be_read_stops_the_migration() {
+    let kb = Kb::new(&["log"], "log: [x]\n");
+    std::fs::create_dir_all(kb.root.join(".kb/meta/n1.jsonl")).unwrap();
+    let file = kb.file();
+    for dry_run in [true, false] {
+        let err = kb
+            .engine()
+            .execute(Request::Migrate(MigrateRequest {
+                source: kb.root.clone(),
+                in_place: true,
+                force: true,
+                dry_run,
+                ..Default::default()
+            }))
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::IoError, "{err:?}");
+        assert_eq!(kb.file(), file);
+    }
 }

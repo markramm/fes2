@@ -82,7 +82,7 @@ pub(crate) fn prepare_kb_declared(
             rel_path,
             (&mut entries, &mut observations, &mut skipped_paths),
             (&mut kb_moved, &mut had_meta_records, outcome, migrated_ids),
-        );
+        )?;
     }
 
     if !kb_moved.is_empty() {
@@ -219,7 +219,7 @@ fn process_declared_file(
     rel_path: PathBuf,
     (entries, observations, skipped_paths): DeclaredOutputs<'_>,
     (kb_moved, had_meta_records, outcome, migrated_ids): DeclaredMetrics<'_>,
-) {
+) -> Result<(), FesError> {
     outcome.files_scanned += 1;
     let full_path = kb.source_dir.join(&rel_path);
     let raw = match std::fs::read(&full_path) {
@@ -233,7 +233,7 @@ fn process_declared_file(
                 kb.name,
                 rel_display(&rel_path)
             ));
-            return;
+            return Ok(());
         }
     };
     match extract_declared_for_file(&rel_path, &raw, existing_schema, (&kb.source_dir, dest_dir)) {
@@ -249,7 +249,7 @@ fn process_declared_file(
                         others
                     ));
                     skipped_paths.push(rel_path);
-                    return;
+                    return Ok(());
                 }
             }
             outcome.frontmatter_bytes_before += res.fm_bytes_before;
@@ -280,6 +280,9 @@ fn process_declared_file(
                 },
             ));
         }
+        // Only reading the ledger gives this code. A ledger that cannot be read stops the run, as it
+        // does when the records are written.
+        Err(err) if err.code == ErrorCode::IoError => return Err(err),
         Err(err) => {
             outcome
                 .skipped
@@ -293,6 +296,7 @@ fn process_declared_file(
             skipped_paths.push(rel_path);
         }
     }
+    Ok(())
 }
 
 fn extract_declared_for_file(
