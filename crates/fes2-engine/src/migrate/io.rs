@@ -2,13 +2,17 @@
 //! `.kb/meta/` ledgers, keeps source and output directories contained, and writes the output
 //! `.fes2-library.toml`.
 
-use crate::migrate::merge::{add_moved_records, merge_ledger_copies};
+use crate::meta::inline_ledger::ledger_with;
+use crate::migrate::copies::{merge_ledger_copies, same_values_in_force};
+use crate::migrate::merge::records_to_append;
 use crate::migrate::walk::rel_display;
 use crate::migrate::{PreparedEntry, PreparedKb};
 use crate::undo_log::UndoLog;
-use fes2_model::{EntryId, EntryKey, ErrorCode, FesError, MetaRecord, MigrateOutcome};
-use fes2_patch::{encode_meta_jsonl_line, parse_meta_jsonl};
-use std::collections::BTreeSet;
+use fes2_model::{
+    parse_meta_jsonl_bytes_tolerant, EntryId, EntryKey, ErrorCode, FesError, MigrateOutcome,
+};
+use fes2_patch::parse_meta_jsonl;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -66,14 +70,19 @@ pub(crate) fn check_git_worktree_state(dir: &Path) -> GitWorktreeState {
     }
 }
 
+/// The bytes of each output ledger that only gained records giving a value again, by path. When the
+/// rest of the run retires those records once more, the ledger is left as it was.
+pub(crate) type ReplacedLedgers = BTreeMap<PathBuf, Vec<u8>>;
+
 pub(crate) fn copy_existing_meta_files(
     source_dir: &Path,
     dest_dir: &Path,
     undo: &mut UndoLog,
-) -> Result<(), FesError> {
+) -> Result<ReplacedLedgers, FesError> {
+    let mut replaced = ReplacedLedgers::new();
     let src_meta_dir = source_dir.join(".kb").join("meta");
     if !src_meta_dir.is_dir() {
-        return Ok(());
+        return Ok(replaced);
     }
     let dst_meta_dir = dest_dir.join(".kb").join("meta");
     undo.create_dir_all_tracked(&dst_meta_dir)?;
@@ -96,62 +105,63 @@ pub(crate) fn copy_existing_meta_files(
         crate::write::paths::refuse_case_variant_record(&target)?;
         if !target.exists() {
             undo.copy_file_tracked(&path, &target)?;
-        } else {
-            merge_meta_file_paths(&path, &target, undo)?;
+        } else if let Some(before) = merge_meta_file_paths(&path, &target, undo)? {
+            replaced.insert(target, before);
         }
     }
-    Ok(())
+    Ok(replaced)
 }
 
+/// Adds to the ledger at `dst_path` what it lacks from the one at `src_path`. Returns its earlier
+/// bytes when it only gained records that give a value again.
 fn merge_meta_file_paths(
     src_path: &Path,
     dst_path: &Path,
     undo: &mut UndoLog,
-) -> Result<(), FesError> {
-    let src_raw = std::fs::read_to_string(src_path).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed reading '{}': {e}", src_path.display()),
-        )
-    })?;
-    let dst_raw = std::fs::read_to_string(dst_path).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed reading '{}': {e}", dst_path.display()),
-        )
-    })?;
-    let src_recs = parse_meta_jsonl(&src_raw).map_err(|err| {
-        FesError::new(
-            err.code,
-            format!(
-                "failed parsing source meta ledger '{}': {}",
-                src_path.display(),
-                err.message
-            ),
-        )
-    })?;
-    let mut dst_recs = parse_meta_jsonl(&dst_raw).map_err(|err| {
-        FesError::new(
-            err.code,
-            format!(
-                "failed parsing destination meta ledger '{}': {}",
-                dst_path.display(),
-                err.message
-            ),
-        )
-    })?;
-    let (added, updated) = merge_ledger_copies(&mut dst_recs, &src_recs);
-    if added == 0 && !updated {
-        return Ok(());
+) -> Result<Option<Vec<u8>>, FesError> {
+    let read = |path: &Path, copy: &str| -> Result<Vec<u8>, FesError> {
+        let raw = std::fs::read_to_string(path).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed reading '{}': {e}", path.display()),
+            )
+        })?;
+        // Where a damaged line belongs in the other copy is not known, so the run stops.
+        parse_meta_jsonl(&raw).map_err(|err| {
+            FesError::new(
+                err.code,
+                format!(
+                    "failed parsing {copy} meta ledger '{}': {}",
+                    path.display(),
+                    err.message
+                ),
+            )
+        })?;
+        Ok(raw.into_bytes())
+    };
+    let source = read(src_path, "source")?;
+    let output = read(dst_path, "destination")?;
+    let merged = merge_ledger_copies(&output, &source)?;
+    if merged.bytes == output {
+        return Ok(None);
     }
-    let mut buf = String::new();
-    for rec in &dst_recs {
-        buf.push_str(&encode_meta_jsonl_line(rec)?);
-    }
-    if buf != dst_raw {
-        undo.write_file_atomic(dst_path, buf.as_bytes())?;
-    }
-    Ok(())
+    undo.write_file_atomic(dst_path, &merged.bytes)?;
+    Ok((!merged.carried).then_some(output))
+}
+
+/// Writes `bytes` to the ledger at `path`, or puts back the bytes `replaced` holds for it when
+/// readers get the same from those.
+pub(crate) fn write_ledger_or_restore(
+    path: &Path,
+    bytes: &[u8],
+    replaced: &ReplacedLedgers,
+    undo: &mut UndoLog,
+) -> Result<bool, FesError> {
+    let before = replaced
+        .get(path)
+        .filter(|before| same_values_in_force(before, bytes));
+    undo.write_file_atomic(path, before.map_or(bytes, Vec::as_slice))?;
+    Ok(before.is_none())
 }
 
 pub(crate) fn copy_skipped_entries_to_out(
@@ -171,11 +181,13 @@ pub(crate) fn copy_skipped_entries_to_out(
     Ok(())
 }
 
-/// Deterministically merges migrated `MetaRecord`s into `.kb/meta/<encoded-id>.jsonl`,
-/// preserving all existing records (including hand-added records) and avoiding duplicates.
-pub(crate) fn write_meta_file_merged(
+/// Appends the records of the values moved out of `entry` to its ledger, except those a record in
+/// force already stands for. The lines already there keep their bytes, also those that cannot be
+/// read. With `--out`, the source's ledger has been merged into the output's before this.
+pub(crate) fn append_moved_records(
     prep: &PreparedKb,
     entry: &PreparedEntry,
+    replaced: &ReplacedLedgers,
     outcome: &mut MigrateOutcome,
     undo: &mut UndoLog,
 ) -> Result<usize, FesError> {
@@ -188,76 +200,40 @@ pub(crate) fn write_meta_file_merged(
             ),
         )
     })?;
-    let filename = eid.encoded_meta_filename();
-    let dest_meta_path = prep.dest_dir.join(".kb").join("meta").join(&filename);
-    let src_meta_path = prep.source_dir.join(".kb").join("meta").join(&filename);
-
-    crate::write::paths::refuse_case_variant_record(&dest_meta_path)?;
-    let src_is_file =
-        src_meta_path.is_file() && fes2_index::stored_case_variant(&src_meta_path).is_none();
-
-    let mut src_added = 0usize;
-    let mut src_updated = false;
-    let (existing_raw, mut merged) = if dest_meta_path.is_file() {
-        let (raw, mut recs) =
-            load_existing_meta_records(&dest_meta_path, prep, &entry.id, outcome)?;
-        if prep.source_dir != prep.dest_dir && src_is_file {
-            let (_, src_recs) =
-                load_existing_meta_records(&src_meta_path, prep, &entry.id, outcome)?;
-            let (sa, su) = merge_ledger_copies(&mut recs, &src_recs);
-            src_added = sa;
-            src_updated = su;
-        }
-        (raw, recs)
-    } else if prep.source_dir != prep.dest_dir && src_is_file {
-        load_existing_meta_records(&src_meta_path, prep, &entry.id, outcome)?
+    let path = prep
+        .dest_dir
+        .join(".kb")
+        .join("meta")
+        .join(eid.encoded_meta_filename());
+    crate::write::paths::refuse_case_variant_record(&path)?;
+    let raw = if path.is_file() {
+        std::fs::read(&path).map_err(|e| {
+            FesError::new(
+                ErrorCode::IoError,
+                format!("failed reading '{}': {e}", path.display()),
+            )
+        })?
     } else {
-        (None, Vec::new())
+        Vec::new()
     };
-
-    let (added, updated) = add_moved_records(
-        &mut merged,
+    let ledger = parse_meta_jsonl_bytes_tolerant(&raw);
+    if let Some(first) = ledger.skipped_lines.first() {
+        outcome.warnings.push(format!(
+            "existing meta ledger '{}:{}' had invalid JSONL (line {}: {}); every line is kept as it is",
+            prep.name, entry.id, first.line_number, first.error
+        ));
+    }
+    let new = records_to_append(
+        &ledger,
         &entry.meta_records,
         &entry.id,
         (&entry.raw_bytes, &entry.cleaned_bytes),
     );
-    let total_added = src_added + added;
-    let any_updated = src_updated || updated;
-    if existing_raw.is_some() && total_added == 0 && !any_updated && dest_meta_path.is_file() {
+    if new.is_empty() {
         return Ok(0);
     }
-
-    let mut buf = String::new();
-    for rec in &merged {
-        buf.push_str(&encode_meta_jsonl_line(rec)?);
-    }
-    if existing_raw.as_deref() == Some(buf.as_str()) && dest_meta_path.is_file() {
-        return Ok(0);
-    }
-    undo.write_file_atomic(&dest_meta_path, buf.as_bytes())?;
-    Ok(total_added)
-}
-
-fn load_existing_meta_records(
-    path: &Path,
-    prep: &PreparedKb,
-    entry_id: &str,
-    outcome: &mut MigrateOutcome,
-) -> Result<(Option<String>, Vec<MetaRecord>), FesError> {
-    let raw_bytes = std::fs::read(path).map_err(|e| {
-        FesError::new(
-            ErrorCode::IoError,
-            format!("failed reading '{}': {e}", path.display()),
-        )
-    })?;
-    let ledger = fes2_model::parse_meta_jsonl_bytes_tolerant(&raw_bytes);
-    if let Some(first) = ledger.skipped_lines.first() {
-        outcome.warnings.push(format!(
-            "existing meta ledger '{}:{}' had invalid JSONL (line {}: {}); preserving valid lines",
-            prep.name, entry_id, first.line_number, first.error
-        ));
-    }
-    Ok((String::from_utf8(raw_bytes).ok(), ledger.all_records))
+    let written = write_ledger_or_restore(&path, &ledger_with(&raw, &new)?, replaced, undo)?;
+    Ok(if written { new.len() } else { 0 })
 }
 
 pub(crate) fn infer_single_kb_name(kb_dir: &Path, override_name: Option<&str>) -> String {
