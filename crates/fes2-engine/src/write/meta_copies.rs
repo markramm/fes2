@@ -7,7 +7,7 @@
 use crate::write::meta::{effective_match_key, is_record_of_field};
 use fes2_model::{
     compute_item_value_hash, extract_source_ref, find_record_item, live_meta_records, may_be_about,
-    ItemKeys, MetaRecord, RecordItem,
+    ErrorCode, FesError, ItemKeys, MetaRecord, RecordItem,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -20,43 +20,87 @@ pub(crate) struct BeforePatch<'a> {
     pub records: &'a [MetaRecord],
 }
 
-/// Removes from `incoming` each check value that a record gave, unless the file has a value there or
-/// the readers would give this one now. Other values are the caller's own and stay.
+/// Removes from `incoming` the check values that are only a copy of an earlier check.
+///
+/// This is decided for each item as a whole. One value that no record of the item gave, and that
+/// the file does not hold, makes it a new check, and then all its values stay: `verified` has two
+/// values, so a new check often repeats an old one. Without such a value a copy and a new check
+/// look the same. Then the copied values are left out, with a warning, or the patch is refused if
+/// another value is in force, because leaving them out would silently keep that one.
 pub(crate) fn drop_copied_checks(
     before: &BeforePatch<'_>,
     incoming: &mut Value,
     warnings: &mut Vec<String>,
-) {
+) -> Result<(), FesError> {
     let Value::Array(items) = incoming else {
-        return;
+        return Ok(());
     };
     let records = classify_records(before, items);
     for (idx, item) in items.iter_mut().enumerate() {
-        let copied: Vec<&String> = before
-            .split_keys
-            .iter()
-            .filter(|sk| {
-                item.get(sk.as_str()).is_some_and(|v| {
-                    !v.is_null()
-                        && current_value(&records, idx, sk) != Some(v)
-                        && !file_has_check(before, item, sk)
-                        && records.iter().any(|r| {
-                            r.rec.data.get(sk.as_str()) == Some(v) && r.may_be_about(before, item)
-                        })
-                })
-            })
-            .collect();
+        let copied = copied_checks(before, &records, idx, item);
         if copied.is_empty() {
             continue;
         }
+        if let Some((sk, in_force)) = copied
+            .iter()
+            .find_map(|sk| Some((sk, current_value(&records, idx, sk)?)))
+        {
+            return Err(replaced_check_error(before.field, idx, sk, in_force));
+        }
         warnings.push(format!(
-            "did not write {copied:?} of {}[{idx}]: it looks like a copy of an earlier check, because a record in .kb/meta/ that is not in force for this item gave the same value; record a new check with MCP `kb_meta_append`",
+            "did not write {copied:?} of {}[{idx}]: it looks like a copy of an earlier check, because a record in .kb/meta/ that is not in force for this item gave the same value; if it is a new check, record it with MCP `kb_meta_append`, or include a check value that no earlier check had, such as who made it",
             before.field
         ));
         if let Some(obj) = item.as_object_mut() {
             obj.retain(|k, _| !copied.contains(&k));
         }
     }
+    Ok(())
+}
+
+/// The check keys of `item` whose values only a record that is not in force gave. Empty when the
+/// item holds a new check.
+fn copied_checks<'a>(
+    before: &BeforePatch<'a>,
+    records: &[Classified<'_>],
+    idx: usize,
+    item: &Value,
+) -> Vec<&'a String> {
+    let mut copied = Vec::new();
+    for sk in before.split_keys {
+        let Some(value) = item.get(sk.as_str()).filter(|v| !v.is_null()) else {
+            continue;
+        };
+        if current_value(records, idx, sk) == Some(value) {
+            continue;
+        }
+        let in_file = file_check(before, item, sk);
+        if in_file == Some(value) {
+            continue;
+        }
+        let from_record = records
+            .iter()
+            .any(|r| r.rec.data.get(sk.as_str()) == Some(value) && r.may_be_about(before, item));
+        if !from_record {
+            return Vec::new();
+        }
+        if in_file.is_none() {
+            copied.push(sk);
+        }
+    }
+    copied
+}
+
+fn replaced_check_error(field: &str, idx: usize, subkey: &str, in_force: &Value) -> FesError {
+    FesError::new(
+        ErrorCode::MetaItemUnmatched,
+        format!(
+            "'{subkey}' of {field}[{idx}] has the value of an earlier check, but a later check that is in force says {in_force}"
+        ),
+    )
+    .with_suggestion(format!(
+        "If the list was read before the later check, read meta_fields again. If this is a new check, record it with MCP `kb_meta_append`, or include in {field}[{idx}] a check value that no earlier check had, such as who made it."
+    ))
 }
 
 /// The value the readers give for `subkey` of the new item at `idx`: that of the last record.
@@ -172,13 +216,17 @@ fn item_finder<'a>(
     }
 }
 
-/// `true` when the file has a value for `subkey` in the same item with the same content.
-fn file_has_check(before: &BeforePatch<'_>, item: &Value, subkey: &str) -> bool {
+/// The value, also an explicit null, that the file has for `subkey` in the same item with the same
+/// content.
+fn file_check<'a>(before: &BeforePatch<'a>, item: &Value, subkey: &str) -> Option<&'a Value> {
     let key = effective_match_key(before.field, item);
     let hash = compute_item_value_hash(before.field, item).ok();
-    before.items.iter().any(|old| {
-        old.get(subkey).is_some()
-            && effective_match_key(before.field, old) == key
-            && compute_item_value_hash(before.field, old).ok() == hash
-    })
+    before
+        .items
+        .iter()
+        .filter(|old| {
+            effective_match_key(before.field, old) == key
+                && compute_item_value_hash(before.field, old).ok() == hash
+        })
+        .find_map(|old| old.get(subkey))
 }

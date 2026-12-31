@@ -3,7 +3,7 @@
 
 use crate::meta_inline_markers::Kb;
 use crate::sources_that_share_a_url::{record, record_of_s1, set_sources, TWO, URL, WITH_ID};
-use fes2_model::compute_item_value_hash;
+use fes2_model::{compute_item_value_hash, ErrorCode, PatchOp, PatchRequest, Request};
 use serde_json::{json, Value};
 
 const C: &str = "  - title: C\n    url: https://example.org/c\n";
@@ -169,16 +169,21 @@ fn a_new_check_is_kept_when_the_same_patch_edits_the_checked_source_beside_it() 
     assert!(kb.file().find("verified").unwrap() < kb.file().find("C2").unwrap());
 }
 
-/// A value in the file wins over the ledger, so an older value must not hide the current one.
+/// A value in the file wins over the ledger, so an older value must not hide the current one. The
+/// patch cannot tell an old list from a new check, and leaving the value out would keep the other.
 #[test]
-fn a_patch_does_not_write_a_value_that_a_later_record_replaced() {
+fn a_patch_with_only_a_value_that_a_later_record_replaced_is_refused() {
     let kb = Kb::new(&["sources[].verified"], WITH_ID);
     let r1 = record_of_s1("r-1", None, json!({"verified": true}));
     let r2 = record_of_s1("r-2", None, json!({"verified": false}));
     kb.write_ledger(std::slice::from_ref(&r1));
     let read = kb.get().meta_fields.unwrap()["sources"].clone();
     kb.write_ledger(&[r1, r2]);
-    assert_no_check_written(&kb, &[read], "replaced");
+    let before = kb.file();
+    let err = set_sources(&kb, read).unwrap_err();
+    assert_eq!(err.code, ErrorCode::MetaItemUnmatched);
+    assert!(err.message.contains("sources[0]"), "{}", err.message);
+    assert_eq!(kb.file(), before);
     assert_eq!(
         kb.get().meta_fields.unwrap()["sources"][0]["verified"],
         false
@@ -200,7 +205,8 @@ fn a_first_check_is_kept_while_the_record_of_the_source_beside_it_is_stale() {
     assert!(kb.file().contains("verified: true"), "{}", kb.file());
 }
 
-/// The caller edits the source and gives the result of a new check in one patch.
+/// The caller edits the source and gives the result of a new check in one patch. The new value
+/// makes the whole check new, also the part that an earlier check had.
 #[test]
 fn a_new_value_is_kept_when_the_same_patch_edits_the_source() {
     let kb = Kb::new(&["sources[].verified", "sources[].verified_by"], WITH_ID);
@@ -210,5 +216,99 @@ fn a_new_value_is_kept_when_the_same_patch_edits_the_source() {
         json!({"id": "s1", "title": "A2", "url": URL, "verified": false, "verified_by": "old"});
     set_sources(&kb, json!([s1])).unwrap();
     assert!(kb.file().contains("verified: false"), "{}", kb.file());
-    assert!(!kb.file().contains("old"), "{}", kb.file());
+    assert!(kb.file().contains("verified_by: old"), "{}", kb.file());
+}
+
+/// `verified` has two values, so a new check often gives one that an earlier check gave too.
+#[test]
+fn a_check_changed_back_is_written_whole() {
+    for item_id in [None, Some("s1")] {
+        let kb = Kb::new(&["sources[].verified", "sources[].verified_by"], WITH_ID);
+        let by_ann = json!({"verified": false, "verified_by": "ann"});
+        let by_bob = json!({"verified": true, "verified_by": "bob"});
+        kb.write_ledger(&[
+            record_of_s1("r-1", item_id, by_ann),
+            record_of_s1("r-2", item_id, by_bob),
+        ]);
+        let set = |by: &str| {
+            let s1 =
+                json!({"id": "s1", "title": "A", "url": URL, "verified": false, "verified_by": by});
+            set_sources(&kb, json!([s1]))
+        };
+        // Each value is known, but Bob's check says otherwise.
+        let before = kb.file();
+        assert_eq!(set("bob").unwrap_err().code, ErrorCode::MetaItemUnmatched);
+        assert_eq!(kb.file(), before);
+
+        set("cat").unwrap();
+        let assert_by_cat = || {
+            let got = kb.get().meta_fields.unwrap()["sources"][0].clone();
+            assert_eq!(got["verified"], false, "{item_id:?}: {got}");
+            assert_eq!(got["verified_by"], "cat", "{item_id:?}: {got}");
+        };
+        assert_by_cat();
+        kb.migrate();
+        assert!(!kb.file().contains("verified"), "{}", kb.file());
+        assert_by_cat();
+    }
+}
+
+#[test]
+fn a_claim_outcome_changed_back_is_written_whole() {
+    let fields = &["claims[].outcome", "claims[].verified_by"];
+    let kb = Kb::new(fields, "claims:\n  - id: c1\n    text: T\n");
+    let set = |outcome: &str, by: &str| {
+        let c1 = json!({"id": "c1", "text": "T", "outcome": outcome, "verified_by": by});
+        let op = PatchOp::Set {
+            field: "claims".into(),
+            value: json!([c1]),
+        };
+        kb.engine()
+            .execute(Request::Patch(PatchRequest {
+                id: "n1".into(),
+                ops: vec![op],
+                ..Default::default()
+            }))
+            .unwrap();
+    };
+    for (outcome, by) in [("refuted", "ann"), ("confirmed", "bob"), ("refuted", "cat")] {
+        set(outcome, by);
+        kb.migrate();
+        let got = kb.get().meta_fields.unwrap()["claims"][0].clone();
+        assert_eq!(got["outcome"], outcome, "{by}: {got}");
+        assert_eq!(got["verified_by"], by, "{got}");
+    }
+}
+
+/// The source was edited in an earlier patch, and then checked again with the same result.
+#[test]
+fn a_source_checked_again_after_an_edit_keeps_the_whole_check() {
+    for (source, item_id) in [
+        (json!({"id": "s1", "title": "A", "url": URL}), None),
+        (json!({"id": "s1", "title": "A", "url": URL}), Some("s1")),
+        (json!({"title": "A", "url": URL}), None),
+    ] {
+        let yaml = if source.get("id").is_some() {
+            WITH_ID
+        } else {
+            TWO.split("  - title: B").next().unwrap()
+        };
+        let kb = Kb::new(&["sources[].verified", "sources[].verified_by"], yaml);
+        let mut rec = record_of_s1(
+            "r-1",
+            item_id,
+            json!({"verified": true, "verified_by": "ann"}),
+        );
+        rec["value_hash"] = json!(compute_item_value_hash("sources", &source).unwrap());
+        kb.write_ledger(&[rec]);
+        let mut edited = kb.get().meta_fields.unwrap()["sources"].clone();
+        assert_eq!(edited[0]["verified_by"], "ann");
+        edited[0]["title"] = json!("changed");
+        assert_no_check_written(&kb, &[edited.clone(), edited.clone()], "copied");
+        edited[0]["verified_by"] = json!("bob");
+        set_sources(&kb, edited).unwrap();
+        let file = kb.file();
+        assert!(file.contains("verified: true"), "{file}");
+        assert!(file.contains("verified_by: bob"), "{file}");
+    }
 }

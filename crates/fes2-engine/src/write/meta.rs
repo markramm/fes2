@@ -106,7 +106,7 @@ pub(crate) fn reconcile_patch_split_meta(
             items: existing_items,
             records: &active_records,
         };
-        drop_copied_checks(&before, &mut updated_val, &mut warnings);
+        drop_copied_checks(&before, &mut updated_val, &mut warnings)?;
         reconciled_ops.push(PatchOp::Set {
             field: field.clone(),
             value: updated_val,
