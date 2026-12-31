@@ -184,3 +184,31 @@ fn a_patch_does_not_write_a_value_that_a_later_record_replaced() {
         false
     );
 }
+
+/// An edit of C leaves its record without a source. The record still says which one it was about.
+#[test]
+fn a_first_check_is_kept_while_the_record_of_the_source_beside_it_is_stale() {
+    let in_file = format!("{WITH_ID}{C}    verified: true\n");
+    let kb = Kb::new(&["sources[].verified"], &in_file);
+    let mut s1 = json!({"id": "s1", "title": "A", "url": URL});
+    let c = json!({"title": "C2", "url": "https://example.org/c"});
+    set_sources(&kb, json!([s1, c])).unwrap();
+    assert!(!kb.file().contains("verified"), "{}", kb.file());
+    assert_eq!(kb.records().len(), 1, "{}", kb.ledger());
+    s1["verified"] = json!(true);
+    set_sources(&kb, json!([s1, c])).unwrap();
+    assert!(kb.file().contains("verified: true"), "{}", kb.file());
+}
+
+/// The caller edits the source and gives the result of a new check in one patch.
+#[test]
+fn a_new_value_is_kept_when_the_same_patch_edits_the_source() {
+    let kb = Kb::new(&["sources[].verified", "sources[].verified_by"], WITH_ID);
+    let old = json!({"verified": true, "verified_by": "old"});
+    kb.write_ledger(&[record_of_s1("r-1", None, old)]);
+    let s1 =
+        json!({"id": "s1", "title": "A2", "url": URL, "verified": false, "verified_by": "old"});
+    set_sources(&kb, json!([s1])).unwrap();
+    assert!(kb.file().contains("verified: false"), "{}", kb.file());
+    assert!(!kb.file().contains("old"), "{}", kb.file());
+}

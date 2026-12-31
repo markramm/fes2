@@ -363,7 +363,10 @@ fn reconcile_matched_item(
 
     // Value changed: strip ALL declared split keys from incoming payload unconditionally
     // (prevents writing stale check keys back after a --with-meta-fields read + edit).
-    if let Some(inc_obj) = inc_item.as_object_mut() {
+    // When only a record that names the URL protects the item, `drop_copied_checks` drops the
+    // copies and leaves new values.
+    let has_own_meta = item_has_own_meta(ctx, matched.existing);
+    if let Some(inc_obj) = inc_item.as_object_mut().filter(|_| has_own_meta) {
         for sk in ctx.split_keys {
             inc_obj.remove(sk);
         }
@@ -498,9 +501,11 @@ fn build_stale_split_record(
 }
 
 fn item_has_meta(ctx: &ListReconcileCtx<'_>, idx: usize, item: &Value) -> bool {
-    if ctx.items_of_records.contains(&idx) {
-        return true;
-    }
+    ctx.items_of_records.contains(&idx) || item_has_own_meta(ctx, item)
+}
+
+/// `true` when the item has a check in the file, or a record names it by its own key.
+fn item_has_own_meta(ctx: &ListReconcileCtx<'_>, item: &Value) -> bool {
     if !extract_in_file_split_keys(item, ctx.split_keys).is_empty() {
         return true;
     }

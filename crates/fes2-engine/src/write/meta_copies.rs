@@ -75,6 +75,9 @@ struct Classified<'a> {
     new_item: Option<usize>,
     /// The key of the item that has them in the file or in the new list.
     item_key: Option<String>,
+    /// When the record names only a URL and the source at its position in the file has that URL:
+    /// the key of that source.
+    key_at_position: Option<String>,
 }
 
 impl Classified<'_> {
@@ -86,6 +89,13 @@ impl Classified<'_> {
         }
         // An item that lost its `id:` in this patch still has the URL it had in the file.
         let source_ref = extract_source_ref(item);
+        // The position decides no match. It only clears a source with another URL of suspicion.
+        if self.key_at_position.is_some()
+            && self.key_at_position != effective_match_key(field, item)
+            && source_ref.as_deref() != record_source_ref(self.rec)
+        {
+            return false;
+        }
         let in_file = before
             .items
             .iter()
@@ -118,9 +128,26 @@ fn classify_records<'a>(before: &BeforePatch<'a>, new_items: &[Value]) -> Vec<Cl
                 live: live.contains(rec.id.as_str()),
                 new_item,
                 item_key: item.and_then(|it| effective_match_key(field, it)),
+                key_at_position: key_at_position(field, rec, before.items),
             }
         })
         .collect()
+}
+
+fn record_source_ref(rec: &MetaRecord) -> Option<&str> {
+    rec.source_ref.as_deref().map(str::trim)
+}
+
+fn key_at_position(field: &str, rec: &MetaRecord, items: &[Value]) -> Option<String> {
+    if rec.data.contains_key("item_id") {
+        return None;
+    }
+    let index = rec.data.get("source_index").and_then(Value::as_u64)?;
+    let item = items.get(usize::try_from(index).ok()?)?;
+    let source_ref = extract_source_ref(item)?;
+    (Some(source_ref.as_str()) == record_source_ref(rec))
+        .then(|| effective_match_key(field, item))
+        .flatten()
 }
 
 /// Returns a function that finds the one item with a record's key and content.
