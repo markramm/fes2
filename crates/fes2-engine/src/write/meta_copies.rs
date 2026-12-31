@@ -25,8 +25,8 @@ pub(crate) struct BeforePatch<'a> {
 /// This is decided for each item as a whole. One value that no record of the item gave, and that
 /// the file does not hold, makes it a new check, and then all its values stay: `verified` has two
 /// values, so a new check often repeats an old one. Without such a value a copy and a new check
-/// look the same. Then the copied values are left out, with a warning, or the patch is refused if
-/// another value is in force, because leaving them out would silently keep that one.
+/// look the same. Then the copied values are left out, with a warning. The patch is refused if a
+/// later check of the unchanged item gives another value, because leaving them out would keep it.
 pub(crate) fn drop_copied_checks(
     before: &BeforePatch<'_>,
     incoming: &mut Value,
@@ -43,7 +43,7 @@ pub(crate) fn drop_copied_checks(
         }
         if let Some((sk, in_force)) = copied
             .iter()
-            .find_map(|sk| Some((sk, current_value(&records, idx, sk)?)))
+            .find_map(|sk| Some((sk, later_value(before, &records, idx, item, sk)?)))
         {
             return Err(replaced_check_error(before.field, idx, sk, in_force));
         }
@@ -80,21 +80,14 @@ fn copied_checks<'a>(
         let Some(value) = item.get(sk.as_str()).filter(|v| !v.is_null()) else {
             continue;
         };
-        if current_value(records, idx, sk).is_some_and(|v| same_value(v, value)) {
+        if current_value(records, idx, sk).is_some_and(|(_, v)| same_value(v, value)) {
             continue;
         }
         let in_file = file_check(before, item, sk);
         if in_file.is_some_and(|v| same_value(v, value)) {
             continue;
         }
-        let from_record = records.iter().any(|r| {
-            r.rec
-                .data
-                .get(sk.as_str())
-                .is_some_and(|v| same_value(v, value))
-                && r.may_be_about(before, item)
-        });
-        if !from_record {
+        if last_record_with(before, records, item, sk).is_none() {
             if NOT_A_CHECK.contains(&sk.as_str()) {
                 continue;
             }
@@ -119,18 +112,55 @@ fn replaced_check_error(field: &str, idx: usize, subkey: &str, in_force: &Value)
     ))
 }
 
-/// The value the readers give for `subkey` of the new item at `idx`: that of the last record.
-fn current_value<'a>(records: &[Classified<'a>], idx: usize, subkey: &str) -> Option<&'a Value> {
+/// The position in the ledger of the last record that may be about `item` and gave its value for
+/// `subkey`.
+fn last_record_with(
+    before: &BeforePatch<'_>,
+    records: &[Classified<'_>],
+    item: &Value,
+    subkey: &str,
+) -> Option<usize> {
+    let value = item.get(subkey)?;
+    records.iter().rposition(|r| {
+        let given = r.rec.data.get(subkey);
+        given.is_some_and(|v| same_value(v, value)) && r.may_be_about(before, item)
+    })
+}
+
+/// The value in force for `subkey`, if it is of a later check than the one `item` repeats. `None`
+/// when the patch edits the item: the list then is not old, and going back to content that was
+/// checked before puts the check of that content in force again.
+fn later_value<'a>(
+    before: &BeforePatch<'_>,
+    records: &[Classified<'a>],
+    idx: usize,
+    item: &Value,
+    subkey: &str,
+) -> Option<&'a Value> {
+    same_items_in_file(before, item).next()?;
+    let (at, value) = current_value(records, idx, subkey)?;
+    (Some(at) > last_record_with(before, records, item, subkey)).then_some(value)
+}
+
+/// The value the readers give for `subkey` of the new item at `idx`, that of the last record, and
+/// the position of the record in the ledger.
+fn current_value<'a>(
+    records: &[Classified<'a>],
+    idx: usize,
+    subkey: &str,
+) -> Option<(usize, &'a Value)> {
     records
         .iter()
+        .enumerate()
         .rev()
-        .filter(|r| r.live && r.new_item == Some(idx))
-        .find_map(|r| r.rec.data.get(subkey).filter(|v| !v.is_null()))
+        .filter(|(_, r)| r.gives_values && r.new_item == Some(idx))
+        .find_map(|(at, r)| Some((at, r.rec.data.get(subkey).filter(|v| !v.is_null())?)))
 }
 
 struct Classified<'a> {
     rec: &'a MetaRecord,
-    live: bool,
+    /// The readers take values from it: it is in force and names the list in `data.source_key`.
+    gives_values: bool,
     /// The item of the new list that has the record's key and content.
     new_item: Option<usize>,
     /// The key of the item that has them in the file or in the new list.
@@ -185,7 +215,8 @@ fn classify_records<'a>(before: &BeforePatch<'a>, new_items: &[Value]) -> Vec<Cl
                 .or_else(|| new_item.map(|i| &new_items[i]));
             Classified {
                 rec,
-                live: live.contains(rec.id.as_str()),
+                gives_values: live.contains(rec.id.as_str())
+                    && rec.data.get("source_key").and_then(Value::as_str) == Some(field),
                 new_item,
                 item_key: item.and_then(|it| effective_match_key(field, it)),
                 key_at_position: key_at_position(field, rec, before.items),
@@ -235,14 +266,18 @@ fn item_finder<'a>(
 /// The value, also an explicit null, that the file has for `subkey` in the same item with the same
 /// content.
 fn file_check<'a>(before: &BeforePatch<'a>, item: &Value, subkey: &str) -> Option<&'a Value> {
+    same_items_in_file(before, item).find_map(|old| old.get(subkey))
+}
+
+/// The items in the file with the key and the content of `item`.
+fn same_items_in_file<'a>(
+    before: &BeforePatch<'a>,
+    item: &Value,
+) -> impl Iterator<Item = &'a Value> + use<'a> {
+    let field = before.field;
     let key = effective_match_key(before.field, item);
     let hash = compute_item_value_hash(before.field, item).ok();
-    before
-        .items
-        .iter()
-        .filter(|old| {
-            effective_match_key(before.field, old) == key
-                && compute_item_value_hash(before.field, old).ok() == hash
-        })
-        .find_map(|old| old.get(subkey))
+    before.items.iter().filter(move |old| {
+        effective_match_key(field, old) == key && compute_item_value_hash(field, old).ok() == hash
+    })
 }

@@ -27,6 +27,7 @@ PR #88 keeps `fes patch --set sources=...` from writing a check that only an old
 6. **Removed and appended.** Reproduced by hand. `--remove sources=s1`, then `--append` the edited copy with its old check: the file has the old check. `--append` is not checked at all. For a record that names only the URL this is new in #88, because `main` shows no value to copy; for other records `main` does it too.
 7. **A new value beside an old one.** Found by reading the code. One value that no record of the item gave makes the whole check new. If a caller edits a claim and only adds `read` to it in the list it read earlier, the old `outcome` is written with it.
 8. **A new check given together with an edit.** Reported by the review of #88. The patch drops it with the old values, and a later patch from the same list, after one more edit, writes it. No record holds that value, so nothing shows that it was made for other content.
+9. **A check that was only in the file and was replaced there.** Reported by the cold review of #88, for a ledger with `verified: false` by ann. `--set` a check `false` by cat and keep the list. `--set` `true` by dan, then edit the title: the file is clean. Edit the title in the kept list too and `--set` it: the file has `false` by cat on the edited source, without a warning. No record holds the check by cat, because `--set` replaced it in the file.
 
 The reverse also happens. A first check is left out, with a warning, when it only repeats values of a record that names a URL and matches no source:
 
