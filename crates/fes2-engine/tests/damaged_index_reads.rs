@@ -37,6 +37,11 @@ types:
       kind: { type: text }
       blocked_by: { type: ref_list, target_types: [task], inverse: blocks }
       parent: { type: ref_list, target_types: [note], inverse: child }
+orient_profiles:
+  dev:
+    budget_words: 500
+    sections:
+      - { name: up, source: refs, follow: [parent] }
 ";
 
 const FILES: &[(&str, &str)] = &[
@@ -108,10 +113,10 @@ impl Fixture {
             .collect()
     }
 
-    /// Puts the sound index back with page `page` zeroed (`None`: all of it sound).
+    /// Puts the sound index back, with no lease held and page `page` zeroed (`None`: all of it sound).
     fn damage(&self, page: Option<usize>) {
         let name = self.db.file_name().unwrap().to_str().unwrap().to_owned();
-        for old in self.cache_files(|n| n.starts_with(&name)) {
+        for old in self.cache_files(|n| n.starts_with(&name) || n.starts_with("leases.db")) {
             std::fs::remove_file(old).unwrap();
         }
         let mut bytes = self.sound.clone();
@@ -198,4 +203,52 @@ fn reads_answer_the_same_whatever_page_is_damaged() {
     let hinted = json!({"op": "get", "params": {"id": "LEAF"}});
     let sound = fx.assert_same_answer_whatever_page_is_damaged(&hinted);
     assert_eq!(sound["code"], "NOT_FOUND", "{sound}");
+}
+
+/// The claim is made before the brief is read. A worker told that the pull failed would pull again,
+/// and hold two items while knowing of one.
+#[test]
+fn a_pull_that_claimed_an_item_names_it_whatever_page_is_damaged() {
+    let fx = Fixture::new();
+    let pull = |worker: &str| {
+        fx.run(&json!({"op": "queue_pull_next", "params": {
+            "worker_id": worker, "orient_profile": "dev"
+        }}))
+    };
+    let mut without_brief = 0;
+    for page in 1..fx.sound.len() / PAGE {
+        fx.damage(Some(page));
+        let first = pull("w-1");
+        if first.get("code").is_some() {
+            assert_eq!(first["code"], "INDEX_ERROR", "page {}: {first}", page + 1);
+            let second = pull("w-2");
+            assert_eq!(second["item"]["id"], "t-1", "page {}: {second}", page + 1);
+            continue;
+        }
+        assert_eq!(first["item"]["id"], "t-1", "page {}: {first}", page + 1);
+        if first.get("orient").is_none() {
+            without_brief += 1;
+            let warnings = first["warnings"].to_string();
+            assert!(warnings.contains("fes orient dev live:t-1"), "{first}");
+        }
+    }
+    assert!(without_brief > 0, "no page kept the brief from being read");
+}
+
+#[test]
+fn an_orient_that_claimed_an_item_can_be_run_again_whatever_page_is_damaged() {
+    let fx = Fixture::new();
+    let request = json!({"op": "orient", "params": {
+        "profile": "dev", "id": "t-1", "claim_worker": "w-1"
+    }});
+    for page in 1..fx.sound.len() / PAGE {
+        fx.damage(Some(page));
+        let mut got = fx.run(&request);
+        if got.get("code").is_some() {
+            assert_eq!(got["code"], "INDEX_ERROR", "page {}: {got}", page + 1);
+            got = fx.run(&request);
+        }
+        assert_eq!(got["lease"]["worker_id"], "w-1", "page {}: {got}", page + 1);
+        assert_eq!(got["sections"]["up"].as_array().unwrap().len(), 2, "{got}");
+    }
 }

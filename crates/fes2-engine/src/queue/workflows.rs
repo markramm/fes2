@@ -13,6 +13,7 @@ use crate::queue::gates::{
     effective_worker, enforce_review_approve_gates, enforce_submit_gates,
     ensure_lease_owner_or_force, require_claimable_entry, LeaseOwnerCheck, ReviewApproveGateCheck,
 };
+use crate::queue::pull_orient::load_pull_orient;
 use crate::queue::readiness::ready_items;
 use crate::queue::rules::apply_queue_item_filters;
 use crate::queue::slots::ClaimableSlots;
@@ -154,13 +155,12 @@ pub fn exec_queue_pull_next(
                 }
                 cand.effective_status = claimed_state;
                 cand.lease = Some(lease.clone());
-                let orient = super::pull_orient::load_pull_orient(
-                    scoped, index, &cand.kb, &cand.id, &lease, req,
-                )?;
+                let mut warnings = local_lease_warnings(scoped, [&lease]);
+                let orient = load_pull_orient(scoped, index, &lease, req, &mut warnings)?;
                 return Ok(QueuePullNextOutcome {
                     library: scoped.library_name().to_owned(),
                     claimed: true,
-                    warnings: local_lease_warnings(scoped, [&lease]),
+                    warnings,
                     item: Some(cand),
                     lease: Some(lease),
                     orient,

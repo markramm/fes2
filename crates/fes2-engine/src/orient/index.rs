@@ -125,9 +125,15 @@ pub(crate) fn resolve_profile_orient_entry<'a>(
                             )));
                         }
                     }
-                    Err(idx_err) if idx_err.code == ErrorCode::InvalidArgument => {
+                    Err(idx_err)
+                        if matches!(
+                            idx_err.code,
+                            ErrorCode::InvalidArgument | ErrorCode::IndexError
+                        ) =>
+                    {
                         return Err(idx_err);
                     }
+                    // Not in the index either: the first lookup says why.
                     Err(_) => {}
                 }
             }
