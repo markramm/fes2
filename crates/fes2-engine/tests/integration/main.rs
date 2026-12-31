@@ -111,6 +111,8 @@ mod orient_profiles;
 mod orient_queue_ux;
 #[path = "../orient_regressions.rs"]
 mod orient_regressions;
+#[path = "../patch_copied_checks.rs"]
+mod patch_copied_checks;
 #[path = "../patch_legacy_validation.rs"]
 mod patch_legacy_validation;
 #[path = "../protocols_and_claims.rs"]

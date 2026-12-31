@@ -9,11 +9,11 @@ use fes2_model::{
 };
 use serde_json::{json, Value};
 
-const URL: &str = "https://example.org/a";
-const TWO: &str = "sources:\n  - title: A\n    url: https://example.org/a\n  - title: B\n    url: https://example.org/a\n";
+pub(crate) const URL: &str = "https://example.org/a";
+pub(crate) const TWO: &str = "sources:\n  - title: A\n    url: https://example.org/a\n  - title: B\n    url: https://example.org/a\n";
 
 /// The record that says the source called `title` was checked.
-fn record(id: &str, author: &str, index: usize, title: &str) -> Value {
+pub(crate) fn record(id: &str, author: &str, index: usize, title: &str) -> Value {
     let item = json!({"title": title, "url": URL});
     json!({
         "id": id, "ts": "2026-02-01T09:00:00Z", "author": author, "kind": "verification",
@@ -216,10 +216,11 @@ fn inline_writes_each_value_back_to_its_own_source() {
     assert_eq!(kb.inline().meta_records_written, 0);
 }
 
-const WITH_ID: &str = "sources:\n  - id: s1\n    title: A\n    url: https://example.org/a\n";
+pub(crate) const WITH_ID: &str =
+    "sources:\n  - id: s1\n    title: A\n    url: https://example.org/a\n";
 
 /// A record of the source in [`WITH_ID`]. Pyrite names it only by its URL, `fes` also by its id.
-fn record_of_s1(id: &str, item_id: Option<&str>, values: Value) -> Value {
+pub(crate) fn record_of_s1(id: &str, item_id: Option<&str>, values: Value) -> Value {
     let mut rec = record(id, "checker", 0, "A");
     let item = json!({"id": "s1", "title": "A", "url": URL});
     rec["value_hash"] = json!(compute_item_value_hash("sources", &item).unwrap());
@@ -401,7 +402,7 @@ fn a_new_check_is_refused_when_source_index_points_at_a_source_with_an_id() {
     }
 }
 
-fn set_sources(kb: &Kb, value: Value) -> Result<(), FesError> {
+pub(crate) fn set_sources(kb: &Kb, value: Value) -> Result<(), FesError> {
     kb.engine()
         .execute(Request::Patch(PatchRequest {
             id: "n1".into(),
@@ -463,133 +464,4 @@ fn a_superseded_check_named_by_url_does_not_protect_a_source_with_an_id() {
     assert_eq!(s1(&kb, "verified"), Value::Null);
     set_sources(&kb, json!([{"title": "C", "url": "https://example.org/c"}])).unwrap();
     assert!(!kb.file().contains("s1"), "{}", kb.file());
-}
-
-/// Patches `lists` in turn. No patch may write a check into the file.
-fn assert_no_check_written(kb: &Kb, lists: &[Value], case: &str) {
-    for (step, list) in lists.iter().enumerate() {
-        set_sources(kb, list.clone()).unwrap();
-        let file = kb.file();
-        assert!(!file.contains("verified"), "{case}, patch {step}:\n{file}");
-    }
-}
-
-/// `list` with `key` of the source at `idx` set to `value`.
-fn with(list: &Value, idx: usize, key: &str, value: &str) -> Value {
-    let mut list = list.clone();
-    list[idx][key] = json!(value);
-    list
-}
-
-/// A caller reads `meta_fields` once, edits the checked source, and patches again from that list.
-#[test]
-fn a_later_patch_from_the_same_list_does_not_write_the_check_of_an_edited_source() {
-    let c = "  - title: C\n    url: https://example.org/c\n";
-    let new_url = "https://example.org/new";
-    for item_id in [None, Some("s1")] {
-        for (key, value) in [("title", "changed"), ("url", new_url)] {
-            let start = || {
-                let kb = Kb::new(&["sources[].verified"], &format!("{WITH_ID}{c}"));
-                kb.write_ledger(&[record_of_s1("r-1", item_id, json!({"verified": true}))]);
-                let read = kb.get().meta_fields.unwrap()["sources"].clone();
-                assert_eq!(read[0]["verified"], true);
-                (kb, with(&read, 0, key, value))
-            };
-            let (_, first) = start();
-            let mut reordered = first.clone();
-            reordered.as_array_mut().unwrap().reverse();
-            for (name, second) in [
-                ("the same patch", first.clone()),
-                ("the other source edited", with(&first, 1, "title", "C2")),
-                ("reordered", reordered),
-                ("a new title", with(&first, 0, "title", "again")),
-                ("a new url", with(&first, 0, "url", "https://example.org/2")),
-            ] {
-                let case = format!("item_id {item_id:?}, {key} edited, then {name}");
-                let (kb, _) = start();
-                assert_no_check_written(&kb, &[first.clone(), second], &case);
-            }
-        }
-    }
-}
-
-#[test]
-fn a_later_patch_does_not_write_the_check_of_an_edited_source_without_an_id() {
-    let kb = Kb::new(
-        &["sources[].verified"],
-        TWO.split("  - title: B").next().unwrap(),
-    );
-    kb.write_ledger(&[record("r-1", "checker", 0, "A")]);
-    let read = kb.get().meta_fields.unwrap()["sources"].clone();
-    let first = with(&read, 0, "title", "changed");
-    assert_no_check_written(&kb, &[first.clone(), first], "no id");
-}
-
-/// The source beside it has the old URL, so the record still finds a source, but the wrong one.
-#[test]
-fn a_later_patch_does_not_write_the_check_when_another_source_has_the_old_url() {
-    let b = "  - id: s2\n    title: B\n    url: https://example.org/a\n";
-    let kb = Kb::new(&["sources[].verified"], &format!("{WITH_ID}{b}"));
-    kb.write_ledger(&[record_of_s1("r-1", None, json!({"verified": true}))]);
-    let read = kb.get().meta_fields.unwrap()["sources"].clone();
-    let first = with(&read, 0, "url", "https://example.org/new");
-    assert_no_check_written(&kb, &[first.clone(), first], "shared url");
-}
-
-/// Only a value that a record gave is a copy. Other values are the caller's own.
-#[test]
-fn a_patch_keeps_checks_that_are_in_force_in_the_file_or_new() {
-    let fields = &["sources[].verified", "sources[].verified_by"];
-    let set = |kb: &Kb, values: Value| {
-        let mut item = json!({"id": "s1", "title": "A", "url": URL});
-        item.as_object_mut()
-            .unwrap()
-            .extend(values.as_object().unwrap().clone());
-        set_sources(kb, json!([item])).unwrap();
-        kb.file()
-    };
-    // In force.
-    let kb = Kb::new(fields, WITH_ID);
-    kb.write_ledger(&[record_of_s1("r-1", None, json!({"verified": true}))]);
-    assert!(set(&kb, json!({"verified": true})).contains("verified: true"));
-
-    // The record is stale, but the file has the value, or no record gave it.
-    let mut stale = record_of_s1("r-1", None, json!({"verified": true}));
-    stale["value_hash"] = record("r", "", 0, "old")["value_hash"].clone();
-    let kb = Kb::new(fields, &format!("{WITH_ID}    verified: true\n"));
-    kb.write_ledger(std::slice::from_ref(&stale));
-    let file = set(&kb, json!({"verified": true, "verified_by": "me"}));
-    assert!(file.contains("verified: true"), "{file}");
-    assert!(file.contains("verified_by: me"), "{file}");
-
-    // A record of the source beside it does not make a new value a copy.
-    let c = "  - title: C\n    url: https://example.org/c\n";
-    let kb = Kb::new(fields, &format!("{WITH_ID}{c}"));
-    let c_item = json!({"title": "C", "url": "https://example.org/c"});
-    let mut of_c = record("r-c", "checker", 1, "C");
-    of_c["source_ref"] = c_item["url"].clone();
-    of_c["value_hash"] = json!(compute_item_value_hash("sources", &c_item).unwrap());
-    kb.write_ledger(&[of_c]);
-    let s1 = json!({"id": "s1", "title": "A", "url": URL, "verified": true});
-    set_sources(&kb, json!([s1, c_item])).unwrap();
-    assert!(kb.file().contains("verified: true"), "{}", kb.file());
-}
-
-/// The record was superseded, or its source removed, before the caller patched from the old list.
-#[test]
-fn a_patch_does_not_write_a_check_that_was_retired_or_whose_source_was_removed() {
-    let mut retire = record("r-2", "checker", 0, "C");
-    retire["source_ref"] = json!("https://example.org/c");
-    retire["supersedes"] = json!("r-1");
-    let r1 = record_of_s1("r-1", None, json!({"verified": true}));
-    for (fields, ledger) in [
-        (WITH_ID, vec![r1.clone(), retire]),
-        ("sources: []\n", vec![r1.clone()]),
-        ("", vec![r1]),
-    ] {
-        let kb = Kb::new(&["sources[].verified"], fields);
-        kb.write_ledger(&ledger);
-        let edited = json!([{"id": "s1", "title": "changed", "url": URL, "verified": true}]);
-        assert_no_check_written(&kb, &[edited.clone(), edited], fields);
-    }
 }
