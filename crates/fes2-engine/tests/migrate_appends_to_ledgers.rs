@@ -3,6 +3,7 @@
 //! cannot be read (ADR-0055 3.2, "Append-only").
 
 use crate::meta_inline_markers::{frontmatter, Kb};
+use crate::sources_that_share_a_url::record_of_s1;
 use fes2_engine::Engine;
 use fes2_model::{EntryProjection, GetRequest, MigrateRequest, Outcome, Request};
 use serde_json::{json, Value};
@@ -333,4 +334,39 @@ fn a_deletion_in_the_source_does_not_take_the_values_written_after_it() {
     assert_eq!(meta(&kb.get()), json!({"log": ["x"]}));
     out.migrate(false);
     assert_eq!(meta(&out.get()), json!({"log": ["x"]}));
+}
+
+/// Pyrite names a source only by its URL, also when it has an `id:`. Such a record still replaces an
+/// earlier one that names the `id:`, so it must stay after it in the output.
+#[test]
+fn a_later_check_that_names_the_source_in_another_way_still_wins_in_the_output() {
+    let by = "sources[].verified_by";
+    for (first, second) in [(Some("s1"), None), (None, Some("s1")), (None, None)] {
+        let kb = Kb::new(
+            &["sources[].verified"],
+            "sources:\n  - id: s1\n    title: A\n    url: https://example.org/a\n",
+        );
+        kb.write_ledger(&[
+            record_of_s1("r-1", first, json!({"verified": true, "verified_by": "x"})),
+            record_of_s1("r-2", second, json!({"verified_by": "y"})),
+        ]);
+        let out = Out::new(&kb);
+        out.migrate(false);
+        // Only `verified` is declared, so this retires the first record and keeps the second.
+        out.migrate(true);
+        kb.declare(&["sources[].verified", by]);
+        out.migrate(false);
+        let got = meta(&out.get())["sources"][0].clone();
+        assert_eq!(
+            got["verified_by"],
+            "y",
+            "{first:?} {second:?}\n{}",
+            out.ledger()
+        );
+        assert_eq!(got["verified"], true, "{first:?} {second:?}");
+        assert_eq!(got, meta(&kb.get())["sources"][0]);
+        let ledger = out.ledger();
+        out.migrate(false);
+        assert_eq!(out.ledger(), ledger);
+    }
 }
