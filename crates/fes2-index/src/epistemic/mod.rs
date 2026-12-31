@@ -57,7 +57,7 @@ pub fn active_verification_indices(
 }
 
 /// Library-aware variant of `active_verification_indices`. A record that an `inlined` marker names
-/// is not active, and neither is an older one that it replaced.
+/// is not active, so the newest check of the same anchor that no marker names counts instead.
 pub fn active_verification_indices_with_kbs(
     records: &[MetaRecord],
     policy: &EpistemicPolicySpec,
@@ -68,12 +68,14 @@ pub fn active_verification_indices_with_kbs(
         .filter(|r| retires_superseded_record(r, policy, known_kbs))
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
+    let inlined = records_retired_by_inline(records);
     let mut active = BTreeSet::new();
     let mut latest_by_anchor: BTreeMap<(String, Option<String>, Option<String>), usize> =
         BTreeMap::new();
     for (idx, rec) in records.iter().enumerate() {
         if !is_promoting_verification_with_kbs(rec, policy, known_kbs)
             || rec.resolved
+            || inlined.contains_key(&idx)
             || superseded_ids.contains(rec.id.as_str())
         {
             continue;
@@ -85,8 +87,6 @@ pub fn active_verification_indices_with_kbs(
         latest_by_anchor.insert(verification_anchor_key(rec), idx);
     }
     active.extend(latest_by_anchor.into_values());
-    let inlined = records_retired_by_inline(records);
-    active.retain(|idx| !inlined.contains_key(idx));
     active
 }
 

@@ -1,0 +1,1 @@
+When an `inlined` marker names a check, the newest older check of the same anchor counts again, unless `supersedes` retired it. Before, that check could go stale with no warning from `fes meta list`, the epistemic state or `fes lint`. `fes meta verify` no longer supersedes the marked check in its place. Indexes are recounted on first use.
