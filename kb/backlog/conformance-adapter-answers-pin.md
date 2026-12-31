@@ -7,7 +7,7 @@ effort: S
 kind: feature
 priority: medium
 rank: 12
-status: accepted
+status: review
 touches:
   - fes2-surfaces
 tags:
@@ -36,3 +36,14 @@ This is the suite's only write level today, so it is also the first outside chec
 - Each pin case passes, or its cause is written down with a linked ticket.
 - The adapter still never writes to the KB named in `list`, `read` or `declarations`.
 - `scripts/tests` covers the new command, including one refusal.
+
+## Result
+
+The adapter pins through `fes patch <path> --set id=<id> --expect-hash <hash>`, so the level grades the engine. It does not correct what `fes` writes. At L0+ every pin case runs. `defaults` and `typed` pass; `hand-written` passes both refusals, `crlf-note.md` and `no-title.md`, and fails eight cases from four causes:
+
+| Cause | Cases under `hand-written/pin/` |
+|---|---|
+| [[patch-set-reads-an-id-or-title-of-digits-as-a-number]] | `2026.md:line`, `2026.md:value`, `files`, `reads` |
+| [[pinned-ids-are-spelled-as-the-shared-format-says]] | `notes/untitled-idea.md:line` and `:value`, then `2026.md` too |
+| [[a-new-key-goes-below-comments-at-the-end-of-frontmatter]] | `Mixed-Case.md:line` and `:value` |
+| [[the-write-lock-is-kept-outside-the-kb]] | `files` |

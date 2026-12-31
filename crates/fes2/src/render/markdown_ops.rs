@@ -1,6 +1,7 @@
 //! Markdown output for migrate, sync, tags, neighbors, lint and schema outcomes.
 
 use crate::render::markdown::esc_cell;
+use crate::render::outline::graph_truncated_note;
 use crate::render::sanitize::sanitize_terminal_inline as s_in;
 use fes2_model::{
     LintOutcome, LintSeverity, MigrateOutcome, NeighborsOutcome, QueryOutcome, SchemaOutcome,
@@ -109,8 +110,9 @@ pub(crate) fn render_tags_markdown(q: &QueryOutcome) -> String {
             q.total,
             searched.join(", ")
         ),
-        String::new(),
     ];
+    lines.extend(graph_truncated_note(q.graph_truncated).map(|note| format!("- {note}")));
+    lines.push(String::new());
     let buckets: Vec<_> = q
         .facets
         .get("tags")

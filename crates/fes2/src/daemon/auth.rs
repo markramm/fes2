@@ -148,8 +148,10 @@ pub(crate) fn parse_http_headers(
         };
         let key = raw_k.trim().to_ascii_lowercase();
         let val = raw_v.trim().to_owned();
-        if matches!(key.as_str(), "host" | "origin" | "content-length")
-            && headers.contains_key(&key)
+        if matches!(
+            key.as_str(),
+            "host" | "origin" | "content-length" | "transfer-encoding"
+        ) && headers.contains_key(&key)
         {
             return Err((
                 400,

@@ -35,6 +35,15 @@ pub(crate) fn skipped_files_note(skipped: &[String]) -> Option<String> {
     ))
 }
 
+/// One line that says a `graph.*` walk was cut short, so its result is not read as the whole one.
+pub(crate) fn graph_truncated_note(truncated: bool) -> Option<String> {
+    truncated.then(|| {
+        "graph_truncated: a graph walk stopped at its visit cap, so entries may be missing (or \
+         extra, for a `!=` graph filter); name fewer relations or set a lower graph.max_depth"
+            .to_owned()
+    })
+}
+
 pub(crate) fn append_query_transparency_text(lines: &mut Vec<String>, q: &QueryOutcome) {
     lines.extend(skipped_files_note(&q.skipped_files));
     if !q.filters_applied.is_empty() {
@@ -54,6 +63,7 @@ pub(crate) fn append_query_transparency_text(lines: &mut Vec<String>, q: &QueryO
             q.total
         ));
     }
+    lines.extend(graph_truncated_note(q.graph_truncated));
     if q.body_truncated_by_model {
         lines.push(
             "note: one or more hits had body_truncated_by_model=true (chunked/windowed for model)"
@@ -92,6 +102,7 @@ pub(crate) fn append_query_transparency_markdown(lines: &mut Vec<String>, q: &Qu
             q.total
         ));
     }
+    lines.extend(graph_truncated_note(q.graph_truncated).map(|note| format!("- {note}")));
     if q.body_truncated_by_model {
         lines.push("- Body truncated by model: `true`".to_owned());
     }

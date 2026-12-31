@@ -357,14 +357,6 @@ pub(crate) struct SyncBatchResult {
     pub per_kb: Vec<KbSyncCounts>,
 }
 
-pub(crate) fn sync_all_kbs(
-    ctx: &mut LibraryContext,
-    index: &mut SqliteIndex,
-) -> Result<SyncBatchResult, FesError> {
-    let kb_names = ctx.kb_names();
-    sync_specific_kbs(ctx, index, &kb_names)
-}
-
 pub(crate) fn sync_specific_kbs(
     ctx: &mut LibraryContext,
     index: &mut SqliteIndex,

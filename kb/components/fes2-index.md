@@ -33,10 +33,12 @@ tags:
 - The files are the truth. Nothing in the index is written back to them, and a change to `kb.yaml` purges the KB's rows and re-indexes it.
 - Sync compares each file's size and modification time with what it stored. When nothing changed, it takes no write lock.
 - A file indexed just after it was written also gets a content hash, so a same-size edit inside one clock tick is still seen (`sync/racy.rs`).
+- Otherwise an edit that keeps both the size and the exact modification time is missed until the file's time changes or the index is rebuilt. [Which edits sync sees](../../docs/architecture.md#which-edits-sync-sees) states the whole promise.
 - Queries, graph walks, protocol readers and epistemic state all take a `ReadScope`, the set of KBs the caller may read, and return nothing from outside it.
 - Epistemic state has two implementations, one in Rust and one in SQL, and they must agree (`epistemic/`). See [[adr-0008]].
 - Leases are kept in a separate database, `leases.db`, keyed by KB root and entry id. An expired lease counts as absent.
 - A database written by a newer version of FeS2 is refused with an error; one written by an older version is upgraded in place.
+- A damaged index database is moved aside, never deleted, and a new one is built from the files. SQLite's integrity check decides, so a busy database, pages that cannot be read for now, or a damaged `leases.db` do not move it (`recover.rs`; the engine's `library/recover.rs` runs it and warns).
 - Symlinks are skipped when sync walks a KB.
 
 ## Layout
@@ -55,6 +57,7 @@ All paths are under `crates/fes2-index/src/`.
 - `neighbors.rs`: breadth-first walk of the links around one entry.
 - `read_ops.rs`, `meta_read.rs`, `index_fallback.rs`, `complete.rs`: point reads, meta record reads, whole entries served from the index alone, and tab-completion lookups.
 - `read_pool.rs`: a bounded pool of read-only connections.
+- `recover.rs`: checks an index for damage, moves a damaged one aside, and notices when the open file was replaced.
 - `lease.rs`, `durable_claim_store.rs`: queue leases, and the claim state derived from meta records.
 - `record_name.rs`, `cache_inspect.rs`: exact-case checks on meta file names, and reading which KB a database file belongs to.
 

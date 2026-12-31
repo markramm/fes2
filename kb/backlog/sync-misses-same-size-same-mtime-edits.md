@@ -7,7 +7,7 @@ effort: S
 kind: bug
 priority: medium
 rank: 16
-status: accepted
+status: review
 touches:
   - fes2-index
 tags:
@@ -37,3 +37,7 @@ Maintainer, 2026-12-29: Option 2, and document the cases it still misses, such a
 
 - The chosen promise is stated in the sync documentation.
 - If option 2 or 3 is chosen: a test rewrites a file with the same size and mtime and sees it re-indexed.
+
+## Outcome
+
+The rule itself was already on `main` from PR #11 (2026-12-21), before this ticket was filed; the Problem section describes the code without `sync/racy.rs`. This change states the promise, its limits and the remedies in `docs/architecture.md` ("Which edits sync sees") and `fes sync --help`, and tests them in `crates/fes2-index/tests/sync_racy_mtime.rs`.

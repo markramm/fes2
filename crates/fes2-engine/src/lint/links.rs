@@ -47,9 +47,7 @@ pub(crate) fn classify_broken_link(
             id: resolved_id,
         }] => {
             let hint = if rel == "wikilink" {
-                format!(
-                    "qualify as [[{target_kb}:{resolved_id}]] (or run `scripts/fes2-legacy-tools.py qualify-cross-kb-links . --dry-run` from a FeS2 source checkout)"
-                )
+                format!("qualify as [[{target_kb}:{resolved_id}]]")
             } else {
                 format!("qualify {rel} reference as '{target_kb}:{resolved_id}'")
             };

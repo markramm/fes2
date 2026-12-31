@@ -7,7 +7,7 @@ effort: S
 kind: bug
 priority: medium
 rank: 13
-status: accepted
+status: review
 touches:
   - fes2-index
 tags:

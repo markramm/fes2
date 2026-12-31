@@ -4,10 +4,12 @@
     conformance-adapter.py list <kb-dir>
     conformance-adapter.py read <kb-dir> <relative-path>
     conformance-adapter.py declarations <kb-dir>
+    conformance-adapter.py pin <kb-dir>
 
 Drives the ``fes`` CLI binary in an isolated scratch cache/config directory
-(never mutating ``<kb-dir>`` or host ``~/.config/fes2``) and translates FeS2's
-own JSON answers into the conformance runner's protocol.
+(never touching host ``~/.config/fes2``) and translates FeS2's own JSON answers
+into the conformance runner's protocol. Only ``pin`` writes to ``<kb-dir>``, and
+only through ``fes patch``.
 
 ``FES2_CONFORMANCE_CLI`` names the ``fes`` executable (defaults to
 ``target/release/fes``, then ``target/debug/fes``, then ``fes`` on ``PATH``).
@@ -39,6 +41,7 @@ ADAPTER_WHITESPACE = (
 # (ADAPTER.md: "Leave out only keys your tool fills in when the file has none").
 ADDED_BY_THE_READ = ("id", "type")
 FM_KEY_LINE = re.compile(r"^([A-Za-z0-9_.-]+)\s*:")
+ID_KEY_LINE = re.compile(r"""^(?:id|'id'|"id")\s*:(.*)$""")
 
 
 class CliError(Exception):
@@ -218,6 +221,63 @@ def cmd_read(kb_dir: str, rel_path: str) -> dict:
     return out
 
 
+def needs_pin(file_path: Path) -> tuple[bool, str | None]:
+    """Whether the file lacks an `id` key, and why `pin` must refuse it if it must.
+
+    Read from the file, because `fes` fills in an id for an empty `id:` and for a file with no
+    frontmatter, so its answer does not tell these apart.
+    """
+    # Not `splitlines`: it also splits at characters that end no line in YAML, such as U+2028.
+    # Reading as text has already turned `\r\n` and `\r` into `\n`.
+    lines = file_path.read_text(encoding="utf-8-sig").split("\n")
+    if lines[0].rstrip() != "---":
+        return False, "no_frontmatter"
+    for number, line in enumerate(lines[1:], start=2):
+        if line.rstrip() == "---":
+            break
+        found = ID_KEY_LINE.match(line)
+        if found:
+            value = _without_comment(found.group(1))
+            if not value:
+                # It may be on a later line, indented, after blank lines and comments.
+                below = next(filter(_without_comment, lines[number:]), "")
+                value = _without_comment(below) if below[:1] == " " else ""
+            empty = value.lower() in ("", "~", "null", "''", '""')
+            return False, "empty_id" if empty else None
+    return True, None
+
+
+def _without_comment(text: str) -> str:
+    return re.sub(r"(^|\s)#.*", "", text).strip()
+
+
+def cmd_pin(kb_dir: str) -> dict:
+    """Write each missing id with `fes patch`, and answer with the paths refused.
+
+    The bytes are the engine's own, so that the suite grades FeS2 and not this script. Do not
+    correct them here: where they differ from the format, the case must fail.
+    """
+    # Which of two files keeps a shared id is the operator's choice. `list` names only one of them.
+    _, lint = run_fes(kb_dir, "lint", "--rule", "duplicate_id", ok=(0, 5))
+    shared = {finding["path"] for finding in lint["findings"] if finding["rule"] == "duplicate_id"}
+    refused: dict[str, dict] = {}
+    for rel_path in sorted(shared.union(cmd_list(kb_dir)["paths"])):
+        needed, reason = needs_pin(Path(kb_dir) / rel_path)
+        if needed and rel_path in shared:
+            reason = "collision"
+        elif needed:
+            _, answer = run_fes(kb_dir, "get", rel_path, ok=(0, 1, 2, 3, 4, 5))
+            if "error" not in answer:
+                pin = ("--set", f"id={answer['id']}", "--expect-hash", answer["content_hash"])
+                _, answer = run_fes(kb_dir, "patch", rel_path, *pin, ok=(0, 1, 2, 3, 4, 5))
+            if "error" in answer:
+                error = answer["error"]
+                reason = f"{error.get('code', 'ERROR')}: {error.get('message', answer)}"
+        if reason:
+            refused[rel_path] = {"refuse": reason}
+    return refused
+
+
 def _strip_yaml_quotes(raw: str) -> str:
     s = raw.strip()
     if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
@@ -386,9 +446,9 @@ def cmd_declarations(kb_dir: str) -> dict:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2 or argv[0] not in ("list", "read", "declarations"):
+    if len(argv) < 2 or argv[0] not in ("list", "read", "declarations", "pin"):
         print(
-            "usage: conformance-adapter.py list|declarations <kb-dir> | read <kb-dir> <path>",
+            "usage: conformance-adapter.py list|declarations|pin <kb-dir> | read <kb-dir> <path>",
             file=sys.stderr,
         )
         return 2
@@ -398,6 +458,8 @@ def main(argv: list[str]) -> int:
             result = cmd_list(argv[1])
         elif cmd == "declarations":
             result = cmd_declarations(argv[1])
+        elif cmd == "pin":
+            result = cmd_pin(argv[1])
         else:
             if len(argv) < 3:
                 print("usage: conformance-adapter.py read <kb-dir> <path>", file=sys.stderr)

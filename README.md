@@ -202,7 +202,7 @@ fes -C kb lint --summary --format text
 ## How it works
 
 - **The files are the truth.** Markdown and `kb.yaml` are canonical. Verification records are append-only JSON lines in `.kb/meta/`. Both are in Git.
-- **The index is a cache.** A SQLite database outside the repository (under `$XDG_CACHE_HOME/fes2`) holds full-text search, fields, links and, optionally, embeddings for semantic search. `fes cache gc` followed by `fes sync` rebuilds it from the files.
+- **The index is a cache.** A SQLite database outside the repository (under `$XDG_CACHE_HOME/fes2`) holds full-text search, fields, links and, optionally, embeddings for semantic search. When a command fails because it is damaged, FeS2 moves it aside, rebuilds it from the files and warns you.
 - **Writes never clobber.** `fes patch` changes a field, a heading's section or a block and leaves every other byte alone, comments and key order included. Pass the hash of the version you read and the write is refused if the file changed since. See [`docs/how-fes2-edits-your-files.md`](docs/how-fes2-edits-your-files.md).
 - **One engine, three front ends.** The CLI, the MCP server (`fes2 mcp`) and the local HTTP daemon (`fes2 serve`) all send the same requests to the same engine and return the same errors. `fes schema export` prints that contract (operations, error codes, events, versions) as JSON, with no KB needed.
 

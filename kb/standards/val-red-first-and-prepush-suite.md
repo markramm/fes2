@@ -22,6 +22,6 @@ tags:
 
 Enforces `[[adr-0006]]` §3–§4 before every push:
 
-- **Red-first proof:** `scripts/verify-red <test_filter>` executes the new or updated test against `merge-base` in a disposable worktree (sharing `CARGO_TARGET_DIR`) to confirm it compiles and fails with an assertion failure on base while passing on `HEAD`.
+- **Red-first proof:** `scripts/verify-red <test_filter>` executes the new or updated test against `merge-base` in a disposable worktree (built in its own target directory) to confirm it compiles and fails with an assertion failure on base while passing on `HEAD`.
 - **No internal mocks in integration tests:** They drive a real engine on a `TempDir` with SQLite WAL.
 - **Suite:** `cargo test --workspace --no-default-features` passes. ADR-0006 planned `cargo nextest` tiers with a 5-second budget; those were not built.

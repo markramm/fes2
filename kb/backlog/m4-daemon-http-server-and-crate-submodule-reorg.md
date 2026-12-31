@@ -35,7 +35,7 @@ Deferred to M5. The daemon accepts only loopback connections, and reads no longe
 - **Shipped:**
   - Read-only requests run on a separate `EngineReadSession` (`SqliteReadPool`), so they no longer take the session mutex.
   - Crate submodule reorganization has shipped: `crates/fes2-engine/src/` and `crates/fes2/src/` are organized into topic submodules (`changes/`, `lint/`, `meta/`, `queue/`, `cli/`, `daemon/`, `mcp/`, `render/`, etc.).
-- **Remaining (checked 2026-12-29):** writes to every KB still share one `Mutex<EngineSession>`; the accept loop still sleeps 15 ms between polls; responses still send `Connection: close`, with no keep-alive or chunked request bodies (chunked MCP bodies also noted in [[finish-the-mcp-http-transport]]).
+- **Remaining (checked 2026-12-29):** writes to every KB still share one `Mutex<EngineSession>`; the accept loop still sleeps 15 ms between polls; responses still send `Connection: close`, with no keep-alive (chunked request bodies were added in [[finish-the-mcp-http-transport]]).
 
 ## Goal
 

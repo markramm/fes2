@@ -11,7 +11,8 @@ use crate::render::meta::{
 };
 use crate::render::orient::render_orient_text;
 use crate::render::outline::{
-    append_query_transparency_text, hit_model_truncation_tag, render_entry_outline_text,
+    append_query_transparency_text, graph_truncated_note, hit_model_truncation_tag,
+    render_entry_outline_text,
 };
 use crate::render::queue::{
     render_commit_text, render_lease_text, render_queue_asks_text, render_queue_board_text_styled,
@@ -237,6 +238,7 @@ fn render_tags_text(q: &QueryOutcome) -> String {
             lines.push(format!("  {}: {}", s_in(&b.value), b.count));
         }
     }
+    lines.extend(graph_truncated_note(q.graph_truncated));
     lines.join("\n")
 }
 

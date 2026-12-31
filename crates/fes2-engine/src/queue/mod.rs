@@ -130,13 +130,15 @@ pub fn exec_queue_board(
     })
 }
 
+/// The entries that pass the request's filters (`None` when it has none), and whether a `graph.*`
+/// filter stopped at its visit cap.
 fn resolve_ready_filter_matches(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     req: &QueueReadyRequest,
-) -> Result<Option<HashSet<EntryKey>>, FesError> {
+) -> Result<(Option<HashSet<EntryKey>>, bool), FesError> {
     if req.entry_types.is_empty() && req.tags.is_empty() && req.where_clauses.is_empty() {
-        return Ok(None);
+        return Ok((None, false));
     }
     let scope = scoped.read_scope();
     let mut query_req = QueryRequest {
@@ -157,12 +159,8 @@ fn resolve_ready_filter_matches(
     }
     let sem = fes2_index::SemanticQueryContext::default();
     let out = crate::read::run_scoped_query(scoped, index, &scope, &query_req, &sem)?;
-    Ok(Some(
-        out.hits
-            .into_iter()
-            .map(|h| EntryKey::new(h.kb, h.id))
-            .collect(),
-    ))
+    let matches = out.hits.into_iter().map(|h| EntryKey::new(h.kb, h.id));
+    Ok((Some(matches.collect()), out.graph_truncated))
 }
 
 pub fn exec_queue_ready(
@@ -171,7 +169,7 @@ pub fn exec_queue_ready(
     req: &QueueReadyRequest,
 ) -> Result<QueueReadyOutcome, FesError> {
     let collected = collect_queue(scoped, index, req.kb.as_deref())?;
-    let allowed_refs = resolve_ready_filter_matches(scoped, index, req)?;
+    let (allowed_refs, graph_truncated) = resolve_ready_filter_matches(scoped, index, req)?;
     let mut ready: Vec<QueueItem> = collected
         .items
         .iter()
@@ -201,6 +199,7 @@ pub fn exec_queue_ready(
         total_ready,
         items: ready,
         skipped_files: crate::read::skipped::list_skipped_files(index, handles)?,
+        graph_truncated,
     })
 }
 

@@ -8,6 +8,7 @@
 use crate::query::graph_algo::{
     bfs_traverse, compute_tarjan_sccs, load_distinct_scope_relations, load_edges_with_via,
     load_relation_meta, resolve_seeds, scope_has_relation_in_index, EdgeTraversal, RelationMetaMap,
+    MAX_GRAPH_VISITED,
 };
 use crate::query::protocol_sql::parse_overlap_interval;
 use crate::query::validate::{collect_schema_relations, rank_close_suggestions};
@@ -47,6 +48,8 @@ impl GraphViaFilter {
 pub(crate) struct GraphWherePlan {
     pub(crate) has_predicates: bool,
     pub(crate) uses_via_temporal: bool,
+    /// A walk hit the visit cap, so its set of entries is incomplete.
+    pub(crate) truncated: bool,
     allowed_sets: Vec<BTreeSet<EntryKey>>,
     excluded_sets: Vec<BTreeSet<EntryKey>>,
 }
@@ -166,8 +169,7 @@ pub(crate) fn build_graph_where_plan(
     let mut plan = GraphWherePlan {
         has_predicates: true,
         uses_via_temporal: via_filter.temporal_overlap.is_some(),
-        allowed_sets: Vec::new(),
-        excluded_sets: Vec::new(),
+        ..GraphWherePlan::default()
     };
     let rel_meta = load_relation_meta(index, scope)?;
     let ctx = GraphEvalCtx {
@@ -282,8 +284,10 @@ fn eval_graph_pred(
     };
     let edges = load_edges_with_via(ctx.index, ctx.scope, &relations, ctx.via_filter, false)?;
     let seeds = resolve_seeds(ctx.index, ctx.scope, &seed)?;
-    let set = bfs_traverse(&edges, ctx.rel_meta, &seeds, ctx.max_depth, mode);
-    push_node_set(plan, set, negated);
+    let limits = (ctx.max_depth, MAX_GRAPH_VISITED);
+    let walk = bfs_traverse(&edges, ctx.rel_meta, &seeds, limits, mode);
+    plan.truncated |= walk.truncated;
+    push_node_set(plan, walk.reached, negated);
     Ok(())
 }
 

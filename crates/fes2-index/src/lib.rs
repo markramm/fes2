@@ -7,6 +7,7 @@
 //! - `epistemic` derives each entry's state from its meta records.
 //! - `protocol` holds the typed tables a schema binds fields to.
 //! - `vector` is the optional semantic search store (the `semantic` feature).
+//! - `recover` moves a damaged database aside so that a new one can be built.
 //! - `lease` and `durable_claim_store` hold queue claims, which live beside the index.
 
 mod cache_inspect;
@@ -27,6 +28,7 @@ pub mod query;
 pub mod read_ops;
 pub mod read_pool;
 mod record_name;
+mod recover;
 pub mod schema;
 pub mod sync;
 pub mod vector;
@@ -55,6 +57,7 @@ pub use query::{
 pub use read_ops::IndexedEntrySummary;
 pub use read_pool::{PooledReadIndex, SqliteReadPool, DEFAULT_MAX_IDLE_READERS};
 pub use record_name::stored_case_variant;
+pub use recover::{index_file_id, set_aside_damaged_index, IndexFileId, MovedIndex};
 pub use schema::sql::SqliteIndex;
 pub use sync::{KbDiskSource, KbSyncStats};
 pub use vector::chunker::{
