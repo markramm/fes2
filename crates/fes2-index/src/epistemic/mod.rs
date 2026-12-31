@@ -5,6 +5,7 @@ pub(crate) mod batch;
 pub(crate) mod sql;
 
 use crate::schema::sql::SqliteIndex;
+use crate::sql_read::find_row;
 use fes2_model::{
     records_retired_by_inline, CompromisedDep, EntryKey, EpistemicPolicySpec, EpistemicState,
     EpistemicSummary, ErrorCode, FesError, MetaRecord, ReadScope,
@@ -194,8 +195,8 @@ fn load_direct_signals(
     scope: Option<&ReadScope>,
 ) -> Result<DirectNodeSignals, FesError> {
     let conn = index.connection();
-    let row_opt = conn
-        .query_row(
+    let row_opt = find_row(
+        conn,
             "SELECT direct_status, verified_anchors, stale_anchors, negative_sweeps, corroborating_sweeps, open_challenges
              FROM idx_entry WHERE kb = ?1 AND id = ?2",
             params![kb, id],
@@ -209,8 +210,7 @@ fn load_direct_signals(
                     row.get::<_, i64>(5)?,
                 ))
             },
-        )
-        .ok();
+        )?;
 
     let (direct_status, v_cnt, s_cnt, sw_cnt, corr_cnt, ch_cnt) =
         row_opt.unwrap_or((None, 0, 0, 0, 0, 0));
@@ -307,14 +307,7 @@ fn find_compromised_premises(
     let mut visible_compromised_keys: BTreeSet<EntryKey> = BTreeSet::new();
     let mut restricted_failures: Vec<(EntryKey, EpistemicState)> = Vec::new();
     while let Some((dep_kb, dep_id, is_restricted)) = queue.pop_front() {
-        let exists: bool = conn
-            .query_row(
-                "SELECT 1 FROM idx_entry WHERE kb = ?1 AND id = ?2",
-                params![dep_kb, dep_id],
-                |_| Ok(true),
-            )
-            .unwrap_or(false);
-        if !exists {
+        if !index.entry_exists(&dep_kb, &dep_id)? {
             if !is_restricted {
                 visible_compromised_keys.insert(EntryKey::new(dep_kb.clone(), dep_id.clone()));
                 visible_compromised.push(CompromisedDep {

@@ -466,7 +466,11 @@ impl EngineSession {
     }
 
     /// Looks up the currently indexed entry ID for `(kb, rel_path)` after an incremental sync.
-    pub fn indexed_entry_id_for_path(&self, kb: &str, rel_path: &str) -> Option<String> {
+    pub fn indexed_entry_id_for_path(
+        &self,
+        kb: &str,
+        rel_path: &str,
+    ) -> Result<Option<String>, FesError> {
         self.index.entry_id_by_rel_path(kb, rel_path)
     }
 

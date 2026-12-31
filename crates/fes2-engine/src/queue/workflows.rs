@@ -13,7 +13,7 @@ use crate::queue::gates::{
     effective_worker, enforce_review_approve_gates, enforce_submit_gates,
     ensure_lease_owner_or_force, require_claimable_entry, LeaseOwnerCheck, ReviewApproveGateCheck,
 };
-use crate::queue::readiness::is_item_ready;
+use crate::queue::readiness::ready_items;
 use crate::queue::rules::apply_queue_item_filters;
 use crate::queue::slots::ClaimableSlots;
 use crate::queue::work_log::{
@@ -46,17 +46,15 @@ fn collect_pull_next_candidates(
     FesError,
 > {
     let collected = collect_queue(scoped, index, req.kb.as_deref())?;
-    let mut candidates: Vec<_> = collected
-        .items
-        .iter()
+    let mut candidates: Vec<_> = ready_items(&collected, scoped, index, false)?
+        .into_iter()
         .filter(|item| {
             let needs_write = req.durable
                 || collected
                     .slots_by_type
                     .get(&(item.kb.clone(), item.entry_type.clone()))
                     .is_some_and(|sl| sl.write_through);
-            is_item_ready(item, &collected, scoped, index, false)
-                && scoped.permits(&item.kb, Capability::Claim)
+            scoped.permits(&item.kb, Capability::Claim)
                 && (!needs_write || scoped.permits(&item.kb, Capability::Write))
         })
         .cloned()
@@ -145,7 +143,8 @@ pub fn exec_queue_pull_next(
                     |sl| sl.effective_in_progress_state.clone(),
                 );
                 if use_write_through {
-                    if let Some(status) = index.scalar_field_value(
+                    // The claim is made: if this read fails, the item keeps the status it had.
+                    if let Ok(Some(status)) = index.scalar_field_value(
                         &cand.kb,
                         &cand.id,
                         slots_opt.map_or("status", |sl| sl.state_field.as_str()),

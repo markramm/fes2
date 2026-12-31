@@ -90,7 +90,11 @@ fn read_pool_enforces_query_only_and_bounded_idle_reuse() {
             let guard = pool_c.acquire().unwrap();
             bar_c.wait();
             let scope = ReadScope::from_kbs(["demo".to_owned()]);
-            let count = guard.as_index().unwrap().total_entries_in_scope(&scope);
+            let count = guard
+                .as_index()
+                .unwrap()
+                .total_entries_in_scope(&scope)
+                .unwrap();
             assert_eq!(count, 12);
         }));
     }
@@ -160,7 +164,7 @@ fn concurrent_wal_readers_succeed_while_writer_holds_immediate_tx() {
                 };
                 let (count, hits) = pool_c
                     .with_reader(|idx| {
-                        let c = idx.total_entries_in_scope(&scope);
+                        let c = idx.total_entries_in_scope(&scope).unwrap();
                         let q = QueryPlanner::default().execute_query(idx, "lib", &scope, &req)?;
                         Ok((c, q.hits.len()))
                     })
@@ -197,7 +201,7 @@ fn concurrent_wal_readers_succeed_while_writer_holds_immediate_tx() {
 
     let scope = ReadScope::from_kbs(["demo".to_owned()]);
     let updated_count = pool
-        .with_reader(|idx| Ok(idx.total_entries_in_scope(&scope)))
+        .with_reader(|idx| idx.total_entries_in_scope(&scope))
         .unwrap();
     assert_eq!(
         updated_count, 13,

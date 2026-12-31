@@ -68,7 +68,7 @@ pub(super) fn exec_git_changes(
                 &pathspec,
             ],
         )?;
-        files.extend(parse_name_status(&diff, &prefix, handle.name(), index));
+        files.extend(parse_name_status(&diff, &prefix, handle.name(), index)?);
     }
     Ok(GitChangesOutcome {
         library: library.to_owned(),
@@ -121,7 +121,12 @@ fn not_in_git(kb: &str) -> FesError {
 
 /// Reads `git diff --name-status -z` output: `<status>\0<path>\0`, or for a rename or copy
 /// `<status>\0<from>\0<to>\0`. Paths are relative to the repository; `prefix` is the KB's folder.
-fn parse_name_status(raw: &str, prefix: &str, kb: &str, index: &SqliteIndex) -> Vec<GitFileChange> {
+fn parse_name_status(
+    raw: &str,
+    prefix: &str,
+    kb: &str,
+    index: &SqliteIndex,
+) -> Result<Vec<GitFileChange>, FesError> {
     let in_kb = |path: &str| -> String {
         if prefix.is_empty() {
             path.to_owned()
@@ -150,9 +155,11 @@ fn parse_name_status(raw: &str, prefix: &str, kb: &str, index: &SqliteIndex) -> 
             'R' => "renamed",
             _ => "modified",
         };
-        let id = (status != "deleted")
-            .then(|| index.entry_id_by_rel_path(kb, &path))
-            .flatten();
+        let id = if status == "deleted" {
+            None
+        } else {
+            index.entry_id_by_rel_path(kb, &path)?
+        };
         out.push(GitFileChange {
             kb: kb.to_owned(),
             path,
@@ -161,5 +168,5 @@ fn parse_name_status(raw: &str, prefix: &str, kb: &str, index: &SqliteIndex) -> 
             id,
         });
     }
-    out
+    Ok(out)
 }

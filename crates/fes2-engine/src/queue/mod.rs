@@ -31,7 +31,7 @@ use crate::queue::gates::{
     claim_entry_with_gates, effective_worker, ensure_lease_owner_or_force, require_claimable_entry,
     validate_keep_lease_transition, ClaimGateParams, LeaseOwnerCheck,
 };
-use crate::queue::readiness::is_item_ready;
+use crate::queue::readiness::ready_items;
 use crate::queue::work_log::{append_transition_work_log, TransitionLogParams};
 use crate::queue::write_through::{
     heartbeat_claim_with_durable_refresh, release_disk_claim_locked, HeartbeatClaimParams,
@@ -76,11 +76,7 @@ pub fn exec_queue_board(
 ) -> Result<QueueBoardOutcome, FesError> {
     let handles = target_handles(scoped, req.kb.as_deref())?;
     let collected = collect_queue(scoped, index, req.kb.as_deref())?;
-    let ready_count = collected
-        .items
-        .iter()
-        .filter(|i| is_item_ready(i, &collected, scoped, index, false))
-        .count();
+    let ready_count = ready_items(&collected, scoped, index, false)?.len();
     let proposed_count = collected
         .items
         .iter()
@@ -148,7 +144,7 @@ fn resolve_ready_filter_matches(
         tag: (req.tags.len() == 1).then(|| req.tags[0].clone()),
         tags: req.tags.clone(),
         where_clauses: req.where_clauses.clone(),
-        limit: index.total_entries_in_scope(&scope).max(1),
+        limit: index.total_entries_in_scope(&scope)?.max(1),
         ..QueryRequest::default()
     };
     if let Some(expanded_types) =
@@ -170,17 +166,16 @@ pub fn exec_queue_ready(
 ) -> Result<QueueReadyOutcome, FesError> {
     let collected = collect_queue(scoped, index, req.kb.as_deref())?;
     let (allowed_refs, graph_truncated) = resolve_ready_filter_matches(scoped, index, req)?;
-    let mut ready: Vec<QueueItem> = collected
-        .items
-        .iter()
-        .filter(|i| is_item_ready(i, &collected, scoped, index, req.include_future_retest))
-        .filter(|i| {
-            allowed_refs
-                .as_ref()
-                .is_none_or(|set| set.contains(&EntryKey::new(i.kb.clone(), i.id.clone())))
-        })
-        .cloned()
-        .collect();
+    let mut ready: Vec<QueueItem> =
+        ready_items(&collected, scoped, index, req.include_future_retest)?
+            .into_iter()
+            .filter(|i| {
+                allowed_refs
+                    .as_ref()
+                    .is_none_or(|set| set.contains(&EntryKey::new(i.kb.clone(), i.id.clone())))
+            })
+            .cloned()
+            .collect();
     crate::queue::rules::apply_queue_item_filters(
         &mut ready,
         index,

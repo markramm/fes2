@@ -5,7 +5,9 @@
 //! two columns in one `OR`, sorts on `id`, or compares `rel_path` without folding its case.
 
 use crate::schema::sql::SqliteIndex;
-use rusqlite::{OptionalExtension, Params};
+use crate::sql_read::find_row;
+use fes2_model::FesError;
+use rusqlite::Params;
 
 /// The case-folded comparison is there to use the index; the second one decides.
 const BY_REL_PATH: &str = "SELECT id FROM idx_entry
@@ -29,12 +31,12 @@ impl SqliteIndex {
         kb: &str,
         rel_path: &str,
         other_path: &str,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, FesError> {
         self.lookup_id(BY_REL_PATH, (kb, rel_path, other_path))
     }
 
     /// The first entry, in id order, whose id matches `id` in any letter case.
-    pub(crate) fn id_by_folded_id(&self, kb: &str, id: &str) -> Option<String> {
+    pub(crate) fn id_by_folded_id(&self, kb: &str, id: &str) -> Result<Option<String>, FesError> {
         self.lookup_id(BY_FOLDED_ID, (kb, id))
     }
 
@@ -44,16 +46,12 @@ impl SqliteIndex {
         kb: &str,
         rel_path: &str,
         other_path: &str,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, FesError> {
         self.lookup_id(BY_FOLDED_REL_PATH, (kb, rel_path, other_path))
     }
 
-    fn lookup_id(&self, sql: &str, params: impl Params) -> Option<String> {
-        self.conn
-            .prepare_cached(sql)
-            .and_then(|mut stmt| stmt.query_row(params, |r| r.get(0)).optional())
-            .ok()
-            .flatten()
+    fn lookup_id(&self, sql: &str, params: impl Params) -> Result<Option<String>, FesError> {
+        find_row(&self.conn, sql, params, |r| r.get(0))
     }
 }
 
@@ -124,7 +122,7 @@ mod tests {
             ("Mixed", "elsewhere/two.md"),
             ("only-path", "Dir/Leaf.md"),
         ]);
-        let resolve = |raw: &str| index.resolve_link_target("notes", raw);
+        let resolve = |raw: &str| index.resolve_link_target("notes", raw).unwrap();
         // An exact path wins over an id that differs only in case.
         assert_eq!(resolve("Topic").as_deref(), Some("path-owner"));
         // An id in another case wins over a path in another case, even one with an earlier id.
@@ -132,14 +130,19 @@ mod tests {
         assert_eq!(resolve("dir/leaf.MD").as_deref(), Some("only-path"));
         assert_eq!(resolve("other/mixed").as_deref(), Some("Mixed"));
         assert_eq!(resolve("missing"), None);
-        assert_eq!(index.resolve_link_target("other-kb", "Topic"), None);
+        assert_eq!(
+            index.resolve_link_target("other-kb", "Topic").unwrap(),
+            None
+        );
     }
 
     #[test]
     fn ids_that_differ_only_in_case_resolve_to_the_first_in_id_order() {
         let index = index_with(&[("note-a", "1.md"), ("NOTE-A", "2.md")]);
         assert_eq!(
-            index.entry_exists_case_insensitive("notes", "Note-A"),
+            index
+                .entry_exists_case_insensitive("notes", "Note-A")
+                .unwrap(),
             Some("NOTE-A".to_owned())
         );
     }

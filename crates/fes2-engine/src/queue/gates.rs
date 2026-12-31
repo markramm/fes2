@@ -415,7 +415,7 @@ fn check_blockers_and_gates(
             spec.kb, spec.clean_id
         )));
     }
-    let missing = missing_board_gates(scoped, index, spec.kb, spec.clean_id, spec.gates);
+    let missing = missing_board_gates(scoped, index, spec.kb, spec.clean_id, spec.gates)?;
     if !missing.is_empty() {
         return Err(FesError::new(
             ErrorCode::ValidationFailed,

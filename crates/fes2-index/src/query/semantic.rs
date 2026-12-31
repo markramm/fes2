@@ -8,6 +8,7 @@ use crate::query::sort::{CandidateRow, SortSpec};
 use crate::query::sql::SqlFilterPlan;
 use crate::query::{LexicalCandidate, SearchBackend};
 use crate::schema::sql::SqliteIndex;
+use crate::sql_read::find_row;
 #[cfg(feature = "semantic")]
 use crate::sync::entry::sql_err;
 use crate::vector::chunker::extract_passage_snippet;
@@ -28,6 +29,8 @@ use crate::vector::store::{
 use fes2_model::ErrorCode;
 use fes2_model::{EpistemicState, FesError, KbSchema, MatchVerdict, QueryRequest, SearchMode};
 use rusqlite::params;
+#[cfg(feature = "semantic")]
+use rusqlite::OptionalExtension;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub struct SemanticQueryContext<'a> {
@@ -439,6 +442,8 @@ fn load_rerank_passages(
     for (cand, _) in slice {
         let body_text: String = stmt
             .query_row(params![cand.entry_rowid], |r| r.get(0))
+            .optional()
+            .map_err(sql_err)?
             .unwrap_or_default();
         let header = match cand.summary.as_deref() {
             Some(s) if !s.trim().is_empty() => {
@@ -478,21 +483,18 @@ fn load_rerank_passages(
 pub(crate) fn load_semantic_snippet(
     index: &SqliteIndex,
     entry_rowid: i64,
-    sem_hit: Option<&SemanticEntryHit>,
-) -> Option<String> {
-    let hit = sem_hit?;
+    hit: &SemanticEntryHit,
+) -> Result<Option<String>, FesError> {
     if hit.char_end <= hit.char_start {
-        return None;
+        return Ok(None);
     }
-    let conn = index.connection();
-    let body_text: String = conn
-        .query_row(
-            "SELECT body_text FROM idx_fts WHERE rowid = ?1",
-            params![entry_rowid],
-            |r| r.get(0),
-        )
-        .ok()?;
-    extract_passage_snippet(&body_text, hit.char_start, hit.char_end)
+    let body_text: Option<String> = find_row(
+        index.connection(),
+        "SELECT body_text FROM idx_fts WHERE rowid = ?1",
+        params![entry_rowid],
+        |r| r.get(0),
+    )?;
+    Ok(body_text.and_then(|body| extract_passage_snippet(&body, hit.char_start, hit.char_end)))
 }
 
 pub(crate) struct VerdictSignals {

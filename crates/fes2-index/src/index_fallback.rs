@@ -2,6 +2,7 @@
 //! body and spans, the relations a KB declares, and which entry types are present.
 
 use crate::schema::sql::SqliteIndex;
+use crate::sql_read::row_exists;
 use fes2_model::{ErrorCode, FesError, SpanInfo};
 use rusqlite::{params, OptionalExtension};
 use std::collections::BTreeMap;
@@ -25,25 +26,11 @@ fn sql_err(err: rusqlite::Error) -> FesError {
 }
 
 impl SqliteIndex {
-    pub fn has_indexed_kb(&self, kb: &str) -> bool {
-        let in_state = self
-            .conn
-            .query_row(
-                "SELECT 1 FROM idx_kb_state WHERE kb = ?1 LIMIT 1",
-                params![kb],
-                |_| Ok(true),
-            )
-            .unwrap_or(false);
-        if in_state {
-            return true;
-        }
-        self.conn
-            .query_row(
-                "SELECT 1 FROM idx_entry WHERE kb = ?1 LIMIT 1",
-                params![kb],
-                |_| Ok(true),
-            )
-            .unwrap_or(false)
+    pub fn has_indexed_kb(&self, kb: &str) -> Result<bool, FesError> {
+        let in_state = "SELECT 1 FROM idx_kb_state WHERE kb = ?1 LIMIT 1";
+        let in_entries = "SELECT 1 FROM idx_entry WHERE kb = ?1 LIMIT 1";
+        Ok(row_exists(&self.conn, in_state, params![kb])?
+            || row_exists(&self.conn, in_entries, params![kb])?)
     }
 
     pub fn kb_relations_from_index(&self, kb: &str) -> Result<BTreeMap<String, String>, FesError> {
@@ -180,15 +167,11 @@ impl SqliteIndex {
         entry_type: &str,
     ) -> Result<bool, FesError> {
         for kb in kbs {
-            let exists = self
-                .conn
-                .query_row(
-                    "SELECT 1 FROM idx_entry WHERE kb = ?1 AND entry_type = ?2 LIMIT 1",
-                    params![kb, entry_type],
-                    |_| Ok(true),
-                )
-                .unwrap_or(false);
-            if exists {
+            if row_exists(
+                &self.conn,
+                "SELECT 1 FROM idx_entry WHERE kb = ?1 AND entry_type = ?2 LIMIT 1",
+                params![kb, entry_type],
+            )? {
                 return Ok(true);
             }
         }

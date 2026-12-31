@@ -382,7 +382,7 @@ pub(crate) fn sync_specific_kbs(
             return Err(err);
         }
         // Lock order: the write lock before `sync_kb`, as every write takes it (`write/lock.rs`).
-        let indexed = index.has_indexed_kb(name);
+        let indexed = index.has_indexed_kb(name)?;
         let Ok(guard) = crate::files::lock::KbWriteLock::for_sync(handle, indexed) else {
             continue;
         };

@@ -6,7 +6,8 @@
 use crate::library::KbHandle;
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    split_entry_ref, BrokenLinkClassification, EntryKey, LintFinding, LintSeverity, ReadScope,
+    split_entry_ref, BrokenLinkClassification, EntryKey, FesError, LintFinding, LintSeverity,
+    ReadScope,
 };
 use fes2_patch::ParsedEntry;
 use serde_json::Value;
@@ -22,7 +23,7 @@ pub(crate) fn classify_broken_link(
     scope: &ReadScope,
     parsed: &ParsedEntry,
     (id, rel_path, rel, dst_kb, dst_id): (&str, &str, &str, &str, &str),
-) -> LintFinding {
+) -> Result<LintFinding, FesError> {
     let mut finding = LintFinding::new(
         handle.name(),
         Some(id.to_owned()),
@@ -34,10 +35,10 @@ pub(crate) fn classify_broken_link(
 
     if !is_bare_link(handle.name(), parsed, rel, dst_kb, dst_id) {
         finding.classification = Some(BrokenLinkClassification::Missing);
-        return finding;
+        return Ok(finding);
     }
 
-    let matches = index.resolve_link_target_across_scope(handle.name(), dst_id, scope);
+    let matches = index.resolve_link_target_across_scope(handle.name(), dst_id, scope)?;
     match matches.as_slice() {
         [] => {
             finding.classification = Some(BrokenLinkClassification::Missing);
@@ -74,7 +75,7 @@ pub(crate) fn classify_broken_link(
             finding.hint = Some(hint);
         }
     }
-    finding
+    Ok(finding)
 }
 
 fn is_bare_link(

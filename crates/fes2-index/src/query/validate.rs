@@ -13,6 +13,7 @@ use crate::query::validate_protocol::{
 };
 use crate::query::where_clause::{CompiledWhere, WhereOp};
 use crate::schema::sql::SqliteIndex;
+use crate::sql_read::row_exists;
 use crate::sync::entry::sql_err;
 use fes2_model::param_bounds::levenshtein_distance;
 use fes2_model::{
@@ -318,12 +319,11 @@ fn validate_plain_field_known(
         }
     }
     if known_kbs.is_empty() {
-        let all_empty_schemaless = !searched.is_empty()
-            && searched.iter().all(|kb| {
-                schemas
-                    .get(kb.as_str())
-                    .is_some_and(|s| s.is_schemaless && !kb_has_any_entries(index, kb))
-            });
+        let mut all_empty_schemaless = !searched.is_empty();
+        for kb in searched {
+            all_empty_schemaless =
+                all_empty_schemaless && is_empty_schemaless_kb(index, schemas, kb)?;
+        }
         if all_empty_schemaless {
             return Ok(());
         }
@@ -502,16 +502,14 @@ fn non_numeric_operand_error(field: &str, raw_val: &str) -> FesError {
     )
 }
 
-fn kb_has_any_entries(index: &SqliteIndex, kb: &str) -> bool {
-    index
-        .connection()
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM idx_entry WHERE kb = ?1)",
-            params![kb],
-            |r| r.get::<_, i64>(0),
-        )
-        .unwrap_or(0)
-        != 0
+fn is_empty_schemaless_kb(
+    index: &SqliteIndex,
+    schemas: &BTreeMap<&str, &KbSchema>,
+    kb: &str,
+) -> Result<bool, FesError> {
+    let has_entry = "SELECT 1 FROM idx_entry WHERE kb = ?1 LIMIT 1";
+    Ok(schemas.get(kb).is_some_and(|s| s.is_schemaless)
+        && !row_exists(index.connection(), has_entry, params![kb])?)
 }
 
 /// True when a searched KB declares `field` or has an entry that sets it.

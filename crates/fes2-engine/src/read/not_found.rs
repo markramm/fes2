@@ -7,17 +7,22 @@ use fes2_index::SqliteIndex;
 use fes2_model::{ErrorCode, FesError};
 
 /// Adds the ids in `kbs` that differ from `id` only in letter case to `err`. `kbs` must hold only
-/// knowledge bases that the caller may read.
+/// knowledge bases that the caller may read. Returns the index error instead when the index cannot be
+/// read, since `err` may then be wrong too.
 pub(crate) fn with_letter_case_hint<'k>(
     err: FesError,
     index: &SqliteIndex,
     kbs: impl IntoIterator<Item = &'k str>,
     id: &str,
 ) -> FesError {
-    let mut found: Vec<String> = kbs
+    let looked_up: Result<Vec<_>, FesError> = kbs
         .into_iter()
-        .filter_map(|kb| index.entry_exists_case_insensitive(kb, id))
+        .map(|kb| index.entry_exists_case_insensitive(kb, id))
         .collect();
+    let mut found: Vec<String> = match looked_up {
+        Ok(ids) => ids.into_iter().flatten().collect(),
+        Err(unread) => return unread,
+    };
     found.sort_unstable();
     found.dedup();
     if found.is_empty() {
