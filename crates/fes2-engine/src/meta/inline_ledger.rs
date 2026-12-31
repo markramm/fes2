@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Fields = BTreeMap<String, Value>;
 
-const RESTATED_ID_PREFIX: &str = "m-rst-";
+pub(crate) const RESTATED_ID_PREFIX: &str = "m-rst-";
 
 /// Which side of a change the entry file is on when the records are planned.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -147,16 +147,32 @@ pub(crate) fn restate_changed_mappings(
 /// Returns `raw` with `records` added after it. The bytes already there stay as they are.
 pub(crate) fn ledger_with(raw: &[u8], records: &[MetaRecord]) -> Result<Vec<u8>, FesError> {
     let mut out = raw.to_vec();
-    if out.last().is_some_and(|b| *b != b'\n') {
-        out.push(b'\n');
-    }
+    end_last_line(&mut out);
     for rec in records {
         out.extend_from_slice(encode_meta_jsonl_line(rec)?.as_bytes());
     }
     Ok(out)
 }
 
-/// `true` for a record [`restated`] made.
+/// Adds the newline a ledger's last line lacks, so that a record can follow it.
+pub(crate) fn end_last_line(ledger: &mut Vec<u8>) {
+    if ledger.last().is_some_and(|b| *b != b'\n') {
+        ledger.push(b'\n');
+    }
+}
+
+/// Returns `base`, or `base` with a number after it when `ids` has it already, and adds it to `ids`.
+pub(crate) fn unused_id(ids: &mut BTreeSet<String>, base: String) -> String {
+    let mut id = base.clone();
+    let mut n = 2usize;
+    while !ids.insert(id.clone()) {
+        id = format!("{base}-r{n}");
+        n += 1;
+    }
+    id
+}
+
+/// `true` for a record that gives again what the one in its `supersedes` gave.
 pub(crate) fn is_restatement(rec: &MetaRecord) -> bool {
     rec.id.starts_with(RESTATED_ID_PREFIX)
 }

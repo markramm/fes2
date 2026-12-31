@@ -4,6 +4,7 @@
 //! See ADR-0055.
 
 pub(crate) mod config;
+pub(crate) mod copies;
 pub(crate) mod declared;
 pub(crate) mod extract;
 pub(crate) mod frontmatter;
@@ -15,9 +16,9 @@ pub(crate) mod walk;
 
 use crate::files::copy::copy_non_entry_files;
 use crate::migrate::io::{
-    check_ancestors_contained, check_git_worktree_state, copy_existing_meta_files,
-    copy_skipped_entries_to_out, infer_single_kb_name, resolve_contained_source_dir,
-    write_library_toml_entries, write_meta_file_merged, GitWorktreeState,
+    append_moved_records, check_ancestors_contained, check_git_worktree_state,
+    copy_existing_meta_files, copy_skipped_entries_to_out, infer_single_kb_name,
+    resolve_contained_source_dir, write_library_toml_entries, GitWorktreeState, ReplacedLedgers,
 };
 use crate::migrate::walk::diff_label;
 use crate::undo_log::UndoLog;
@@ -352,6 +353,7 @@ fn write_migrated_kbs_tracked(
     }
     let mut written_meta_total = 0usize;
     for prep in prepared {
+        let mut replaced = ReplacedLedgers::new();
         if !req.in_place {
             undo.create_dir_all_tracked(&prep.dest_dir)?;
             let canon_root =
@@ -363,7 +365,7 @@ fn write_migrated_kbs_tracked(
                 &prep.ignore_globs,
                 Some(undo),
             )?;
-            copy_existing_meta_files(&prep.source_dir, &prep.dest_dir, undo)?;
+            replaced = copy_existing_meta_files(&prep.source_dir, &prep.dest_dir, undo)?;
             copy_skipped_entries_to_out(
                 &prep.source_dir,
                 &prep.dest_dir,
@@ -376,7 +378,7 @@ fn write_migrated_kbs_tracked(
         }
         for (rel_path, entry) in &prep.entries {
             if !entry.meta_records.is_empty() {
-                written_meta_total += write_meta_file_merged(prep, entry, outcome, undo)?;
+                written_meta_total += append_moved_records(prep, entry, &replaced, outcome, undo)?;
             }
             let dest_md = prep.dest_dir.join(rel_path);
             if !req.in_place || entry.cleaned_bytes != entry.raw_bytes {
