@@ -169,5 +169,6 @@ fn lint_says_where_records_stored_under_the_path_belong() {
         assert!(found.message.contains(&says), "{}", found.message);
         let hint = found.hint.as_deref().unwrap();
         assert!(hint.contains(&format!("`{live}.jsonl`")), "{hint}");
+        assert!(hint.contains("only the lines after the last"), "{hint}");
     }
 }

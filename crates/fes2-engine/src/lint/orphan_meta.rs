@@ -28,7 +28,7 @@ pub(crate) fn lint_orphan_meta(
             .map(|live| (keep_records_hint(&entry_id, &live), live))
             .or_else(|| {
                 let live = numeric_id_of_ledger(handle, &entry_files, &meta_rel)?;
-                Some((numeric_id_records_hint(&entry_id, &live), live))
+                Some((numeric_id_records_hint(&live), live))
             });
         let message = match &live {
             Some((_, live)) => format!(
@@ -69,11 +69,13 @@ fn numeric_id_of_ledger(
         })
 }
 
-fn numeric_id_records_hint(path_id: &str, live_id: &str) -> String {
+/// Lines up to a `deleted` record belong to an entry that is gone. Moved along, that record would
+/// hide the values already in the live ledger.
+fn numeric_id_records_hint(live_id: &str) -> String {
     let file = encode_meta_filename_str(live_id);
     format!(
-        "Do not delete the records. Move the lines of this file to the end of `{file}`, or change \
-         the entry's id to `id: {path_id}`."
+        "Do not delete the records. Move the lines of this file to the end of `{file}`; if one of \
+         them has the verdict `deleted`, move only the lines after the last such line."
     )
 }
 
