@@ -2,6 +2,7 @@
 //! records when the entry still exists under another id.
 
 use crate::library::KbHandle;
+use crate::lint::{read_entry_for_lint, LintReadResult};
 use crate::write::paths::{keep_records_hint, read_meta_rel_path_bytes_safe};
 use fes2_index::SqliteIndex;
 use fes2_model::{
@@ -60,8 +61,10 @@ fn numeric_id_of_ledger(
         if encode_meta_filename_str(&EntryId::from_rel_path(rel)) != ledger {
             continue;
         }
-        let raw = handle.read_entry_raw(rel)?;
-        // Lint reports a file that does not parse on its own.
+        // Lint reports a file that is not text, or does not parse, on its own.
+        let LintReadResult::Ok(raw) = read_entry_for_lint(handle, rel)? else {
+            continue;
+        };
         let Ok(parsed) = parse_entry_lenient(&raw, "") else {
             continue;
         };

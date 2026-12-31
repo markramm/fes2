@@ -172,3 +172,26 @@ fn lint_says_where_records_stored_under_the_path_belong() {
         assert!(hint.contains("only the lines after the last"), "{hint}");
     }
 }
+
+/// `fes serve` reads an index that can be older than the files until its watcher catches up.
+#[test]
+fn lint_reports_a_file_that_stopped_being_text_since_the_last_sync() {
+    let kb = Kb::new(&["note"], "note: v\n");
+    kb.migrate();
+    kb.edit("id: n1", "id: 2024");
+    let engine = kb.engine();
+    engine
+        .execute(Request::Lint(LintRequest::default()))
+        .unwrap();
+    let session = engine.open_read_session().unwrap();
+    std::fs::write(kb.root.join("n1.md"), b"---\nid: 2024\ntitle: \xff\n---\n").unwrap();
+    let Outcome::Lint(out) = session
+        .execute(Request::Lint(LintRequest::default()))
+        .unwrap()
+    else {
+        panic!("expected Outcome::Lint");
+    };
+    let rules: Vec<_> = out.findings.iter().map(|f| f.rule.as_str()).collect();
+    assert!(rules.contains(&"frontmatter_syntax"), "{rules:?}");
+    assert!(rules.contains(&"orphan_meta"), "{rules:?}");
+}
