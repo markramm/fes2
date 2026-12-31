@@ -226,6 +226,63 @@ fn lint_says_where_records_stored_under_the_path_belong() {
     }
 }
 
+/// The hint of the `orphan_meta` finding for the ledger `n1.jsonl`.
+fn hint_for_n1(kb: &Kb) -> String {
+    let Outcome::Lint(out) = kb
+        .engine()
+        .execute(Request::Lint(LintRequest::default()))
+        .unwrap()
+    else {
+        panic!("expected Outcome::Lint");
+    };
+    let found = out
+        .findings
+        .into_iter()
+        .find(|f| f.rule == "orphan_meta" && f.id.as_deref() == Some("n1"));
+    found.unwrap().hint.unwrap()
+}
+
+/// Lines moved to the end would replace the newer `note`, and add old items to `log`.
+#[test]
+fn the_hint_names_the_fields_that_both_ledgers_hold() {
+    let kb = Kb::new(
+        &["note", "log", "extra"],
+        "note: old\nlog: [x, y]\nextra: e\n",
+    );
+    kb.migrate();
+    kb.write("note: new\nlog: [y]\n");
+    kb.edit("id: n1", "id: 2024");
+    kb.migrate();
+    let hint = hint_for_n1(&kb);
+    assert!(hint.contains("except those for `log`, `note`"), "{hint}");
+    assert!(hint.contains("only the lines after the last"), "{hint}");
+}
+
+/// The records under the path belong to one of the two files, but both would read them.
+#[test]
+fn the_hint_does_not_move_records_to_an_id_that_two_files_have() {
+    let kb = Kb::new(&["note"], "note: v\n");
+    kb.migrate();
+    kb.edit("id: n1", "id: 2024");
+    let other = kb.file().replace("id: 2024\n", "");
+    std::fs::write(kb.root.join("2024.md"), other).unwrap();
+    let hint = hint_for_n1(&kb);
+    assert!(hint.contains("2024.md, n1.md"), "{hint}");
+    assert!(!hint.contains("Move the lines"), "{hint}");
+}
+
+/// Lint reports the unreadable ledger as `corrupt_meta`, and still checks everything else.
+#[test]
+fn the_hint_waits_for_a_ledger_that_cannot_be_read() {
+    let kb = Kb::new(&["note"], "note: v\n");
+    kb.migrate();
+    kb.edit("id: n1", "id: 2024");
+    std::fs::create_dir_all(kb.root.join(".kb/meta/2024.jsonl")).unwrap();
+    let hint = hint_for_n1(&kb);
+    assert!(hint.contains("cannot be read"), "{hint}");
+    assert!(!hint.contains("Move the lines"), "{hint}");
+}
+
 /// `fes serve` reads an index that can be older than the files until its watcher catches up.
 #[test]
 fn lint_reports_a_file_that_stopped_being_text_since_the_last_sync() {
