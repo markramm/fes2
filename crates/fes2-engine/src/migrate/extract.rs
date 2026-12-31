@@ -5,6 +5,7 @@
 //! the entry that are not moved stay as they were. See ADR-0055.
 
 use crate::migrate::frontmatter::{split_frontmatter_bytes, value_as_trimmed_string};
+use crate::migrate::merge::whole_field_reads_back;
 use crate::migrate::records::{
     disambiguate_record_ids, entry_default_ts, make_meta_record, object_timestamp, NewMetaSpec,
 };
@@ -50,6 +51,18 @@ pub fn extract_declared_meta_from_markdown(
     fm_map: &BTreeMap<String, Value>,
     declared: &[MetaFieldDecl],
 ) -> Result<DeclaredExtractResult, FesError> {
+    extract_declared_meta_beside_ledger((eid, etype), raw_str, fm_map, declared, &[])
+}
+
+/// [`extract_declared_meta_from_markdown`] for an entry whose ledger already holds `ledger`. A
+/// whole field stays in the file when those records would make it read as another value.
+pub(crate) fn extract_declared_meta_beside_ledger(
+    (eid, etype): (&str, &str),
+    raw_str: &str,
+    fm_map: &BTreeMap<String, Value>,
+    declared: &[MetaFieldDecl],
+    ledger: &[MetaRecord],
+) -> Result<DeclaredExtractResult, FesError> {
     let entry_ts = entry_default_ts(fm_map);
     let mut records = Vec::new();
     let mut patch_ops = Vec::new();
@@ -68,7 +81,7 @@ pub fn extract_declared_meta_from_markdown(
             moved_counts: &mut moved_counts,
             warnings: &mut warnings,
         };
-        extract_whole_fields(eid, &whole_fields, fm_map, entry_ts, &mut acc);
+        extract_whole_fields(eid, &whole_fields, fm_map, (entry_ts, ledger), &mut acc);
         for (field, subkeys) in &list_splits {
             if fm_map.contains_key(field) && is_spelled_twice(fm_map, field) {
                 acc.warnings.push(format!(
@@ -153,7 +166,7 @@ fn extract_whole_fields(
     eid: &str,
     whole_fields: &BTreeSet<String>,
     fm_map: &BTreeMap<String, Value>,
-    entry_ts: Option<DateTime<Utc>>,
+    (entry_ts, ledger): (Option<DateTime<Utc>>, &[MetaRecord]),
     acc: &mut SplitAccum<'_>,
 ) {
     for field in whole_fields {
@@ -173,13 +186,22 @@ fn extract_whole_fields(
             ));
             continue;
         }
-        if emit_whole_field_records(field, val, entry_ts, acc.records) > 0 {
-            *acc.moved_counts.entry(field.clone()).or_insert(0) += 1;
-            acc.clean_fields.remove(field);
-            acc.patch_ops.push(PatchOp::Unset {
-                field: field.clone(),
-            });
+        let mut moved = Vec::new();
+        if emit_whole_field_records(field, val, entry_ts, &mut moved) == 0 {
+            continue;
         }
+        if !whole_field_reads_back(ledger, &moved, field, val) {
+            acc.warnings.push(format!(
+                "entry '{eid}': field '{field}' differs from the value its records in .kb/meta/ give, and moving it would mix the two; leaving it in the file, whose value is the one read"
+            ));
+            continue;
+        }
+        acc.records.append(&mut moved);
+        *acc.moved_counts.entry(field.clone()).or_insert(0) += 1;
+        acc.clean_fields.remove(field);
+        acc.patch_ops.push(PatchOp::Unset {
+            field: field.clone(),
+        });
     }
 }
 

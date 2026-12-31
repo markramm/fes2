@@ -3,7 +3,8 @@
 use crate::meta::inline_ledger::{is_restatement, restate_changed_mappings, source_key, Change};
 use fes2_model::{
     closed_split_keys_for_field, extract_record_item_key, is_inlined_marker, live_meta_records,
-    mapping_record_data, MappingRecord, MetaRecord,
+    mapping_record_data, rebuild_kb_meta, rebuild_meta_fields, MappingRecord, MetaFieldDecl,
+    MetaRecord,
 };
 use fes2_patch::parse_entry_lenient;
 use serde_json::Value;
@@ -135,9 +136,41 @@ pub(crate) fn add_moved_records(
             _ => Vec::new(),
         }
     };
-    let mut added = restated.len();
+    let restated_count = restated.len();
     existing.extend(restated);
+    let (added, updated) = append_moves(existing, incoming);
+    (restated_count + added, updated)
+}
 
+/// `true` when every reader gives `value` for the whole field `field` once the records `moved` are
+/// in the ledger `existing` and the field is out of the file.
+///
+/// List items carry no mark of the list they came from, so a reader adds them to the items already
+/// in force, and ignores them behind a value that is not a list.
+pub(crate) fn whole_field_reads_back(
+    existing: &[MetaRecord],
+    moved: &[MetaRecord],
+    field: &str,
+    value: &Value,
+) -> bool {
+    if existing.is_empty() {
+        return true;
+    }
+    let mut ledger = existing.to_vec();
+    append_moves(&mut ledger, moved);
+    let (file, declared) = (BTreeMap::new(), [MetaFieldDecl::Whole(field.to_owned())]);
+    rebuild_meta_fields(&file, &ledger, &declared)
+        .fields
+        .get(field)
+        == Some(value)
+        && rebuild_kb_meta(&file, "", &ledger, &declared)
+            .fields
+            .get(field)
+            == Some(value)
+}
+
+/// Adds each record of `incoming` that no record in force already stands for.
+fn append_moves(existing: &mut Vec<MetaRecord>, incoming: &[MetaRecord]) -> (usize, bool) {
     let live = live_ids(existing);
     let mut last_in_slot: BTreeMap<Slot, usize> = BTreeMap::new();
     for (pos, rec) in existing.iter().enumerate() {
@@ -155,7 +188,7 @@ pub(crate) fn add_moved_records(
         .collect();
     let mut ids: BTreeSet<String> = existing.iter().map(|r| r.id.clone()).collect();
 
-    let mut updated = false;
+    let (mut added, mut updated) = (0usize, false);
     for rec in incoming {
         let same = reusable
             .iter()

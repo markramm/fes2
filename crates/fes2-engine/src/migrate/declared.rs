@@ -4,18 +4,23 @@
 //! Only declared fields and sub-keys move. A KB with no `meta_fields:` moves nothing, keeps its
 //! `version:` (`1` stays `1`), and keeps the bytes of every entry. See ADR-0055.
 
+use crate::meta::inline::read_meta_ledger_for_dir;
 use crate::migrate::config::load_kb_migrate_config;
-use crate::migrate::extract::{extract_declared_meta_from_markdown, DeclaredExtractResult};
+use crate::migrate::extract::{extract_declared_meta_beside_ledger, DeclaredExtractResult};
 use crate::migrate::frontmatter::{
     parse_yaml_frontmatter_jcs, split_frontmatter_bytes, value_as_trimmed_string,
 };
 use crate::migrate::io::{filter_unencodable_meta_entries, resolve_contained_dest_dir};
+use crate::migrate::merge::merge_ledger_copies;
 use crate::migrate::schema_synth::{
     existing_or_synthesized_kb_yaml, raw_yaml_declares_meta_fields, DeclaredSchemaObservation,
 };
 use crate::migrate::walk::{collect_markdown_files, rel_display};
 use crate::migrate::{DiscoveredKb, PreparedEntry, PreparedKb};
-use fes2_model::{EntryKey, ErrorCode, FesError, KbSchema, MigrateOutcome, MigrateRequest};
+use fes2_model::{
+    EntryKey, ErrorCode, FesError, KbSchema, MetaFieldDecl, MetaRecord, MigrateOutcome,
+    MigrateRequest,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -30,6 +35,10 @@ pub(crate) fn prepare_kb_declared(
     let existing_raw = cfg.raw_yaml;
     let existing_schema = load_declared_existing_schema(&kb.name, existing_raw.as_deref())?;
     let ignore_globs = cfg.ignore_globs;
+    let dest_dir = match &req.out {
+        Some(out_root) => resolve_contained_dest_dir(out_root, &kb.rel_dir, &kb.name)?,
+        None => kb.source_dir.clone(),
+    };
 
     let mut md_files = Vec::new();
     collect_markdown_files(&kb.source_dir, &kb.source_dir, &ignore_globs, &mut md_files)?;
@@ -67,7 +76,7 @@ pub(crate) fn prepare_kb_declared(
 
     for rel_path in md_files {
         process_declared_file(
-            kb,
+            (kb, &dest_dir),
             existing_schema.as_ref(),
             &dup_id_groups,
             rel_path,
@@ -100,10 +109,6 @@ pub(crate) fn prepare_kb_declared(
         migrated_ids,
     );
 
-    let dest_dir = match &req.out {
-        Some(out_root) => resolve_contained_dest_dir(out_root, &kb.rel_dir, &kb.name)?,
-        None => kb.source_dir.clone(),
-    };
     let is_valid_v2 = existing_schema.is_some() && synth.unchanged;
     Ok(PreparedKb {
         name: kb.name.clone(),
@@ -208,7 +213,7 @@ pub(crate) fn files_sharing_ledger(
 }
 
 fn process_declared_file(
-    kb: &DiscoveredKb,
+    (kb, dest_dir): (&DiscoveredKb, &Path),
     existing_schema: Option<&KbSchema>,
     dup_id_groups: &BTreeMap<String, Vec<String>>,
     rel_path: PathBuf,
@@ -231,7 +236,7 @@ fn process_declared_file(
             return;
         }
     };
-    match extract_declared_for_file(&rel_path, &raw, existing_schema) {
+    match extract_declared_for_file(&rel_path, &raw, existing_schema, (&kb.source_dir, dest_dir)) {
         Ok(res) => {
             let cur_rel = rel_display(&rel_path);
             if let Some(others) = files_sharing_ledger(dup_id_groups, &res.id, &cur_rel) {
@@ -294,6 +299,7 @@ fn extract_declared_for_file(
     rel_path: &Path,
     raw: &[u8],
     schema: Option<&KbSchema>,
+    dirs: (&Path, &Path),
 ) -> Result<DeclaredExtractResult, FesError> {
     let raw_str = std::str::from_utf8(raw).map_err(|e| {
         FesError::new(
@@ -337,8 +343,35 @@ fn extract_declared_for_file(
         });
     }
 
+    // Only a whole field is checked against the ledger, so other entries need not read theirs.
+    let has_whole = declared
+        .iter()
+        .any(|d| matches!(d, MetaFieldDecl::Whole(f) if fm_map.contains_key(f)));
+    let ledger = if has_whole {
+        ledger_before_move(dirs, &eid)?
+    } else {
+        Vec::new()
+    };
     let mut extracted =
-        extract_declared_meta_from_markdown(&eid, &etype, raw_str, &fm_map, &declared)?;
+        extract_declared_meta_beside_ledger((&eid, &etype), raw_str, &fm_map, &declared, &ledger)?;
     extracted.fm_bytes_before = fm_bytes_before;
     Ok(extracted)
+}
+
+/// The records the moved ones will be added to: those of the KB at `source`, merged into those an
+/// earlier run left at `dest`.
+fn ledger_before_move(
+    (source, dest): (&Path, &Path),
+    eid: &str,
+) -> Result<Vec<MetaRecord>, FesError> {
+    let from_source = read_meta_ledger_for_dir(source, eid)?.all_records;
+    if source == dest {
+        return Ok(from_source);
+    }
+    let mut records = read_meta_ledger_for_dir(dest, eid)?.all_records;
+    if records.is_empty() {
+        return Ok(from_source);
+    }
+    merge_ledger_copies(&mut records, &from_source);
+    Ok(records)
 }
