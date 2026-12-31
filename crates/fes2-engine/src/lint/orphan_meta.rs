@@ -23,13 +23,11 @@ pub(crate) fn lint_orphan_meta(
         if is_tombstoned_meta_file(handle, &meta_rel)? {
             continue;
         }
-        let live = index
-            .entry_exists_case_insensitive(handle.name(), &entry_id)?
-            .map(|live| (keep_records_hint(&entry_id, &live), live))
-            .or_else(|| {
-                let live = numeric_id_of_ledger(handle, &entry_files, &meta_rel)?;
-                Some((numeric_id_records_hint(&live), live))
-            });
+        let live = match index.entry_exists_case_insensitive(handle.name(), &entry_id)? {
+            Some(live) => Some((keep_records_hint(&entry_id, &live), live)),
+            None => numeric_id_of_ledger(handle, &entry_files, &meta_rel)?
+                .map(|live| (numeric_id_records_hint(&live), live)),
+        };
         let message = match &live {
             Some((_, live)) => format!(
                 "meta ledger belongs to '{entry_id}', but the entry's id is '{live}', so its records are not read"
@@ -56,17 +54,23 @@ fn numeric_id_of_ledger(
     handle: &KbHandle,
     entry_files: &[String],
     meta_rel: &str,
-) -> Option<String> {
-    let ledger = meta_rel.rsplit('/').next()?;
-    entry_files
-        .iter()
-        .filter(|rel| encode_meta_filename_str(&EntryId::from_rel_path(rel)) == ledger)
-        .find_map(|rel| {
-            let raw = handle.read_entry_raw(rel).ok()?;
-            let fields = parse_entry_lenient(&raw, "").ok()?.fields;
-            let is_text = fields.get("id")?.is_string();
-            (!is_text).then(|| EntryId::explicit_in(&fields)).flatten()
-        })
+) -> Result<Option<String>, FesError> {
+    let ledger = meta_rel.rsplit('/').next().unwrap_or(meta_rel);
+    for rel in entry_files {
+        if encode_meta_filename_str(&EntryId::from_rel_path(rel)) != ledger {
+            continue;
+        }
+        let raw = handle.read_entry_raw(rel)?;
+        // Lint reports a file that does not parse on its own.
+        let Ok(parsed) = parse_entry_lenient(&raw, "") else {
+            continue;
+        };
+        let is_text = parsed.fields.get("id").is_some_and(|id| id.is_string());
+        if let (false, Some(id)) = (is_text, EntryId::explicit_in(&parsed.fields)) {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
 }
 
 /// Lines up to a `deleted` record belong to an entry that is gone. Moved along, that record would
