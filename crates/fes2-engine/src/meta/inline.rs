@@ -543,7 +543,8 @@ fn inline_one_migrate_entry(
     Ok(())
 }
 
-fn read_meta_ledger_for_dir(
+/// Reads the ledger of the entry `eid_str` in the KB at `kb_dir`; empty when there is none.
+pub(crate) fn read_meta_ledger_for_dir(
     kb_dir: &Path,
     eid_str: &str,
 ) -> Result<fes2_model::ParsedMetaLedger, FesError> {

@@ -5,6 +5,7 @@
 //! the entry that are not moved stay as they were. See ADR-0055.
 
 use crate::migrate::frontmatter::{split_frontmatter_bytes, value_as_trimmed_string};
+use crate::migrate::merge::whole_field_reads_back;
 use crate::migrate::records::{
     disambiguate_record_ids, entry_default_ts, make_meta_record, object_timestamp, NewMetaSpec,
 };
@@ -50,6 +51,22 @@ pub fn extract_declared_meta_from_markdown(
     fm_map: &BTreeMap<String, Value>,
     declared: &[MetaFieldDecl],
 ) -> Result<DeclaredExtractResult, FesError> {
+    extract_declared_meta_beside_ledger((eid, etype), raw_str, fm_map, declared, &|| Ok(Vec::new()))
+}
+
+/// Reads the records an entry's ledger already holds.
+pub(crate) type ReadLedger<'a> = &'a dyn Fn() -> Result<Vec<MetaRecord>, FesError>;
+
+/// [`extract_declared_meta_from_markdown`] for an entry that may have a ledger. A whole field stays
+/// in the file when the records there would make it read as another value. `read_ledger` is called
+/// only when a whole field has something to move.
+pub(crate) fn extract_declared_meta_beside_ledger(
+    (eid, etype): (&str, &str),
+    raw_str: &str,
+    fm_map: &BTreeMap<String, Value>,
+    declared: &[MetaFieldDecl],
+    read_ledger: ReadLedger<'_>,
+) -> Result<DeclaredExtractResult, FesError> {
     let entry_ts = entry_default_ts(fm_map);
     let mut records = Vec::new();
     let mut patch_ops = Vec::new();
@@ -68,7 +85,13 @@ pub fn extract_declared_meta_from_markdown(
             moved_counts: &mut moved_counts,
             warnings: &mut warnings,
         };
-        extract_whole_fields(eid, &whole_fields, fm_map, entry_ts, &mut acc);
+        extract_whole_fields(
+            eid,
+            &whole_fields,
+            fm_map,
+            (entry_ts, read_ledger),
+            &mut acc,
+        )?;
         for (field, subkeys) in &list_splits {
             if fm_map.contains_key(field) && is_spelled_twice(fm_map, field) {
                 acc.warnings.push(format!(
@@ -153,9 +176,10 @@ fn extract_whole_fields(
     eid: &str,
     whole_fields: &BTreeSet<String>,
     fm_map: &BTreeMap<String, Value>,
-    entry_ts: Option<DateTime<Utc>>,
+    (entry_ts, read_ledger): (Option<DateTime<Utc>>, ReadLedger<'_>),
     acc: &mut SplitAccum<'_>,
-) {
+) -> Result<(), FesError> {
+    let mut ledger: Option<Vec<MetaRecord>> = None;
     for field in whole_fields {
         // Writer tokens (`reviews`, `checkpoints`, `qa_assessments`) name a writer,
         // never a frontmatter key. A file's own `reviews:` stays content.
@@ -173,14 +197,28 @@ fn extract_whole_fields(
             ));
             continue;
         }
-        if emit_whole_field_records(field, val, entry_ts, acc.records) > 0 {
-            *acc.moved_counts.entry(field.clone()).or_insert(0) += 1;
-            acc.clean_fields.remove(field);
-            acc.patch_ops.push(PatchOp::Unset {
-                field: field.clone(),
-            });
+        let mut moved = Vec::new();
+        if emit_whole_field_records(field, val, entry_ts, &mut moved) == 0 {
+            continue;
         }
+        if ledger.is_none() {
+            ledger = Some(read_ledger()?);
+        }
+        let held = ledger.as_deref().unwrap_or_default();
+        if !whole_field_reads_back(held, &moved, field, val) {
+            acc.warnings.push(format!(
+                "entry '{eid}': field '{field}' differs from the value its records in .kb/meta/ give, and moving it would mix the two; leaving it in the file, whose value is the one read"
+            ));
+            continue;
+        }
+        acc.records.append(&mut moved);
+        *acc.moved_counts.entry(field.clone()).or_insert(0) += 1;
+        acc.clean_fields.remove(field);
+        acc.patch_ops.push(PatchOp::Unset {
+            field: field.clone(),
+        });
     }
+    Ok(())
 }
 
 fn partition_meta_decls(declared: &[MetaFieldDecl]) -> PartitionedDecls {

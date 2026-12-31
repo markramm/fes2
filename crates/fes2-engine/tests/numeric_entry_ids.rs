@@ -133,6 +133,59 @@ fn commit_finds_a_deleted_file_by_its_numeric_id() {
     assert_eq!(git(&["ls-files"]), "kb.yaml\n");
 }
 
+/// `fes migrate` reads the ledger to see whether a changed field may move. It must be the ledger of
+/// the numeric id, not the one the path names.
+#[test]
+fn migrate_checks_a_changed_whole_field_against_the_ledger_of_the_numeric_id() {
+    for (spelled, id) in IDS {
+        let kb = Kb::new(&["log"], "log: [x, y]\n");
+        kb.edit("id: n1", &format!("id: {spelled}"));
+        kb.migrate();
+        assert!(!kb.file().contains("log:"), "{}", kb.file());
+        let ledger = kb.root.join(format!(".kb/meta/{id}.jsonl"));
+        let records = std::fs::read_to_string(&ledger).unwrap();
+
+        kb.write("log: [y]\n");
+        kb.edit("id: n1", &format!("id: {spelled}"));
+        let file = kb.file();
+        let out = kb.migrate();
+        assert_eq!(kb.file(), file, "id: {spelled}");
+        assert_eq!(std::fs::read_to_string(&ledger).unwrap(), records);
+        let warned = |w: &String| w.contains(&format!("'{id}'")) && w.contains("'log'");
+        assert!(out.warnings.iter().any(warned), "{:?}", out.warnings);
+    }
+}
+
+/// `n1.md` with `id: 2024` and `2024.md` without an `id:` are one id, so they share a ledger.
+#[test]
+fn migrate_moves_nothing_when_a_numeric_id_is_also_the_path_of_another_file() {
+    let kb = kb_with_id("2024");
+    let file = kb.file();
+    let other = file.replace("id: 2024\n", "").replace("note: v", "note: w");
+    std::fs::write(kb.root.join("2024.md"), &other).unwrap();
+    let out = kb.migrate();
+    assert_eq!(out.skipped.len(), 2, "{:?}", out.warnings);
+    assert_eq!(kb.file(), file);
+    let after = std::fs::read_to_string(kb.root.join("2024.md")).unwrap();
+    assert_eq!(after, other);
+    assert!(!kb.root.join(".kb/meta/2024.jsonl").exists());
+}
+
+/// Follows the hint of the finding in the next test.
+#[test]
+fn records_moved_from_the_ledger_of_the_path_are_read_and_restored() {
+    let kb = Kb::new(&["note"], "note: v\n");
+    let before = kb.file().replace("id: n1", "id: 2024");
+    kb.migrate();
+    kb.edit("id: n1", "id: 2024");
+    let meta = kb.root.join(".kb/meta");
+    std::fs::rename(meta.join("n1.jsonl"), meta.join("2024.jsonl")).unwrap();
+    let got = get(&kb, "2024");
+    assert_eq!(got.meta_fields.unwrap().get("note"), Some(&json!("v")));
+    kb.inline();
+    assert_eq!(kb.file(), before);
+}
+
 /// FeS2 once read `n1.md` with `id: 2024` as the entry `n1`, and wrote its records to `n1.jsonl`.
 #[test]
 fn lint_says_where_records_stored_under_the_path_belong() {
