@@ -177,7 +177,7 @@ pub(crate) fn is_restatement(rec: &MetaRecord) -> bool {
     rec.id.starts_with(RESTATED_ID_PREFIX)
 }
 
-fn inlined_marker(retired: &[&str]) -> MetaRecord {
+pub(crate) fn inlined_marker(retired: &[&str]) -> MetaRecord {
     let (ts, id) = next_meta_record_id();
     let mut marker = MetaRecord::simple(
         id,

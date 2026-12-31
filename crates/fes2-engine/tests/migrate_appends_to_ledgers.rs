@@ -170,6 +170,84 @@ fn an_output_directory_used_again_only_gains_lines() {
     }
 }
 
+/// The output gives a value again in its own record, and the source's marker names only the first.
+#[test]
+fn a_value_the_source_retires_later_leaves_the_output_too() {
+    for (declared, fields, without, want) in [
+        ("note", "note: old\n", "", json!({})),
+        ("log", "log: [x, y]\n", "log: [y]\n", json!({"log": ["y"]})),
+        (
+            "prov.a",
+            "prov:\n  model: m\n  a: 1\n",
+            "prov:\n  model: m\n",
+            json!({"prov": {"model": "m"}}),
+        ),
+        (
+            "sources[].verified",
+            "sources:\n  - url: https://example.org/1\n    verified: true\n",
+            "sources:\n  - url: https://example.org/1\n",
+            json!({"sources": [{"url": "https://example.org/1"}]}),
+        ),
+    ] {
+        let kb = Kb::new(&[declared], fields);
+        kb.migrate();
+        let out = Out::new(&kb);
+        out.migrate(true);
+        out.migrate(false);
+        kb.inline();
+        kb.write(without);
+        kb.migrate();
+        out.migrate(false);
+        assert_eq!(meta(&out.get()), want, "{declared}");
+        assert_eq!(meta(&kb.get()), want, "{declared}");
+        let ledger = out.ledger();
+        out.migrate(false);
+        assert_eq!(out.ledger(), ledger, "{declared}");
+    }
+}
+
+#[test]
+fn a_value_replaced_by_hand_in_the_source_leaves_the_output_too() {
+    let kb = Kb::new(&["log"], "log: [x, y]\n");
+    kb.migrate();
+    let out = Out::new(&kb);
+    out.migrate(true);
+    out.migrate(false);
+    let mut records = kb.records();
+    let mut new = records[0].clone();
+    new["id"] = json!("by-hand");
+    new["supersedes"] = records[0]["id"].clone();
+    new["data"]["value"] = json!("x2");
+    records.push(new);
+    kb.write_ledger(&records);
+    out.migrate(false);
+    assert_eq!(meta(&out.get()), json!({"log": ["y", "x2"]}));
+}
+
+/// Here the output's own record comes from a second move there, not from an inline.
+#[test]
+fn a_value_moved_again_in_the_output_leaves_it_when_the_source_retires_it() {
+    let kb = Kb::new(&["prov.a"], "prov:\n  model: m1\n  a: 1\n");
+    let out = Out::new(&kb);
+    out.migrate(false);
+    let file = kb.file();
+    kb.migrate();
+    let ledger = kb.ledger();
+    std::fs::remove_dir_all(kb.root.join(".kb")).unwrap();
+    std::fs::write(kb.root.join("n1.md"), file.replace("m1", "m2")).unwrap();
+    out.migrate(false);
+    assert_eq!(out.ledger().lines().count(), 2);
+
+    std::fs::create_dir_all(kb.root.join(".kb/meta")).unwrap();
+    std::fs::write(kb.root.join(".kb/meta/n1.jsonl"), ledger).unwrap();
+    kb.write("prov:\n  model: m1\n");
+    kb.inline();
+    kb.write("prov:\n  model: m1\n");
+    out.migrate(false);
+    assert_eq!(meta(&out.get()), json!({"prov": {"model": "m1"}}));
+    assert!(out.get().meta_field_stale.is_empty());
+}
+
 /// Each run undoes and repeats the same steps, so a second one must have nothing to add.
 #[test]
 fn migrating_again_with_no_change_adds_nothing_to_the_output() {

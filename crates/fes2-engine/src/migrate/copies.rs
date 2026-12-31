@@ -3,9 +3,10 @@
 //! Lines are only added at the end of the output's copy (ADR-0055 3.2, "Append-only"). The entry
 //! file there is replaced by the source's, so each record in force in the source must be in force
 //! in the output too. Where something there retired or changed one, a new record gives it again.
+//! A record that stands in for one of the source is retired with it.
 
 use crate::meta::inline_ledger::{
-    end_last_line, is_restatement, source_key, unused_id, RESTATED_ID_PREFIX,
+    end_last_line, inlined_marker, is_restatement, source_key, unused_id, RESTATED_ID_PREFIX,
 };
 use crate::migrate::merge::{data_in_shared_shape, is_same_move, live_ids, slots, Slot};
 use fes2_model::{
@@ -18,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The output's copy of a ledger with what it lacked from the source's copy.
 pub(crate) struct MergedCopy {
     pub(crate) bytes: Vec<u8>,
-    /// Whether a line of the source was added, and not only records that give a value again.
+    /// Whether a line was added other than records that give a value again.
     pub(crate) carried: bool,
     /// For each record in force in the source, the id of the one that stands for it here.
     pub(crate) standing: BTreeMap<String, String>,
@@ -46,7 +47,7 @@ pub(crate) fn merge_ledger_copies(output: &[u8], source: &[u8]) -> Result<Merged
                     merge.give(rec, line)?;
                     continue;
                 }
-                if merge.held.iter().any(|r| r.id == rec.id) {
+                if merge.retire_stand_in(rec) {
                     continue;
                 }
             }
@@ -65,7 +66,7 @@ pub(crate) fn merge_ledger_copies(output: &[u8], source: &[u8]) -> Result<Merged
             merge.deleted = true;
         }
     }
-    Ok(merge.out)
+    merge.finish()
 }
 
 struct Merge {
@@ -73,9 +74,12 @@ struct Merge {
     held: Vec<MetaRecord>,
     /// Those of them still in force.
     live: BTreeSet<String>,
+    source_ids: BTreeSet<String>,
     /// Records in force under an id the source lacks: each can be the same move under another id.
     unpaired: Vec<usize>,
     inlined: BTreeSet<String>,
+    /// Records to retire here, because the source's own record takes their place or is retired.
+    retired: Vec<String>,
     ids: BTreeSet<String>,
     /// What the added records give. A later record of the source for the same place has to follow.
     given: BTreeSet<Slot>,
@@ -89,7 +93,7 @@ impl Merge {
         let ledger = parse_meta_jsonl_bytes_tolerant(output);
         let live = live_ids(&ledger.active_records);
         let held = ledger.all_records;
-        let source_ids: BTreeSet<&str> = source.iter().map(|r| r.id.as_str()).collect();
+        let source_ids: BTreeSet<String> = source.iter().map(|r| r.id.clone()).collect();
         let unpaired = (0..held.len())
             .filter(|&pos| {
                 let id = held[pos].id.as_str();
@@ -107,8 +111,10 @@ impl Merge {
         Self {
             held,
             live,
+            source_ids,
             unpaired,
             inlined,
+            retired: Vec::new(),
             ids,
             given: BTreeSet::new(),
             deleted: false,
@@ -123,12 +129,8 @@ impl Merge {
     /// Makes the value of `rec`, which is in force in the source, the one in force here.
     fn give(&mut self, rec: &MetaRecord, line: &[u8]) -> Result<(), FesError> {
         let latest = self.latest_copy(rec);
-        let stands = match latest {
-            Some(pos) if self.live.contains(&self.held[pos].id) => Some(pos),
-            _ => self.same_move(rec),
-        };
         let places = slot_keys(rec);
-        if let Some(pos) = stands {
+        if let Some(pos) = latest.filter(|&pos| self.live.contains(&self.held[pos].id)) {
             let id = self.held[pos].id.clone();
             if gives_the_same(&self.held[pos], rec)
                 && !places.iter().any(|p| self.given.contains(p))
@@ -138,6 +140,16 @@ impl Merge {
             }
             return self.give_again(rec, id, places);
         }
+        // The same move under another id would repeat a list item, so only the source's stays.
+        let same_move = self
+            .unpaired
+            .iter()
+            .position(|&pos| is_same_move(&self.held[pos], rec));
+        if let Some(at) = same_move {
+            let id = self.held[self.unpaired.remove(at)].id.clone();
+            self.live.remove(&id);
+            self.retired.push(id);
+        }
         let Some(pos) = latest else {
             self.given.extend(places);
             self.out.standing.insert(rec.id.clone(), rec.id.clone());
@@ -146,39 +158,49 @@ impl Merge {
         };
         // A record that someone replaced or deleted here by hand stays out of force.
         let id = self.held[pos].id.clone();
-        if self.deleted || self.inlined.contains(&id) {
+        if self.deleted || same_move.is_some() || self.inlined.contains(&id) {
             return self.give_again(rec, id, places);
         }
         Ok(())
     }
 
-    /// The position of `rec` here, or of the last record that a tool replaced it with.
+    /// Retires the record that a tool replaced `rec` with here, now that the source retired `rec`.
+    /// Returns whether `rec` is here.
+    fn retire_stand_in(&mut self, rec: &MetaRecord) -> bool {
+        let Some(pos) = self.latest_copy(rec) else {
+            return false;
+        };
+        let id = self.held[pos].id.clone();
+        if id != rec.id && self.live.remove(&id) {
+            self.unpaired.retain(|&p| p != pos);
+            self.retired.push(id);
+        }
+        true
+    }
+
+    fn finish(mut self) -> Result<MergedCopy, FesError> {
+        if !self.retired.is_empty() {
+            let ids: Vec<&str> = self.retired.iter().map(String::as_str).collect();
+            let mut marker = inlined_marker(&ids);
+            marker.note = "The source's copy of this ledger retired or replaced these".to_owned();
+            self.carry(encode_meta_jsonl_line(&marker)?.trim_end().as_bytes());
+        }
+        Ok(self.out)
+    }
+
+    /// The position of `rec` here, or of the last record that a tool replaced it with only here.
     fn latest_copy(&self, rec: &MetaRecord) -> Option<usize> {
         let mut at = self.held.iter().position(|r| r.id == rec.id)?;
         for pos in at + 1..self.held.len() {
             let next = &self.held[pos];
             let by_tool = is_restatement(next) || next.author == "fes-migrate";
-            if by_tool && next.supersedes.as_deref() == Some(self.held[at].id.as_str()) {
+            let only_here = !self.source_ids.contains(&next.id);
+            if by_tool && only_here && next.supersedes.as_deref() == Some(self.held[at].id.as_str())
+            {
                 at = pos;
             }
         }
         Some(at)
-    }
-
-    fn same_move(&mut self, rec: &MetaRecord) -> Option<usize> {
-        // A record that also retires another one here has to be added itself.
-        if rec
-            .supersedes
-            .as_ref()
-            .is_some_and(|id| self.live.contains(id))
-        {
-            return None;
-        }
-        let at = self
-            .unpaired
-            .iter()
-            .position(|&pos| is_same_move(&self.held[pos], rec))?;
-        Some(self.unpaired.remove(at))
     }
 
     fn give_again(
