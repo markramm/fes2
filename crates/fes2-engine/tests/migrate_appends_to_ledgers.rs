@@ -3,7 +3,7 @@
 //! cannot be read (ADR-0055 3.2, "Append-only").
 
 use crate::meta_inline_markers::{frontmatter, Kb};
-use crate::sources_that_share_a_url::record_of_s1;
+use crate::sources_that_share_a_url::{record_of_s1, WITH_ID};
 use fes2_engine::Engine;
 use fes2_model::{EntryProjection, GetRequest, MigrateRequest, Outcome, Request};
 use serde_json::{json, Value};
@@ -365,6 +365,31 @@ fn a_later_check_that_names_the_source_in_another_way_still_wins_in_the_output()
         );
         assert_eq!(got["verified"], true, "{first:?} {second:?}");
         assert_eq!(got, meta(&kb.get())["sources"][0]);
+        let ledger = out.ledger();
+        out.migrate(false);
+        assert_eq!(out.ledger(), ledger);
+    }
+}
+
+/// The output records the move again after the later check, so the source retires both records.
+#[test]
+fn a_check_moved_again_behind_a_later_one_leaves_the_output_when_the_source_retires_it() {
+    for item_id in [None, Some("s1")] {
+        let in_file = format!("{WITH_ID}    verified: true\n");
+        let kb = Kb::new(&["sources[].verified"], &in_file);
+        let out = Out::new(&kb);
+        out.migrate(false);
+        std::fs::create_dir_all(kb.root.join(".kb/meta")).unwrap();
+        kb.write_ledger(&[record_of_s1("r-1", item_id, json!({"verified_by": "y"}))]);
+        out.migrate(false);
+        assert_eq!(meta(&out.get())["sources"][0]["verified"], true);
+
+        kb.migrate();
+        kb.inline();
+        kb.write(WITH_ID);
+        out.migrate(false);
+        let got = meta(&out.get())["sources"][0].clone();
+        assert_eq!(got.get("verified"), None, "{item_id:?}\n{}", out.ledger());
         let ledger = out.ledger();
         out.migrate(false);
         assert_eq!(out.ledger(), ledger);

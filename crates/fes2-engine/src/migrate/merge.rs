@@ -65,7 +65,8 @@ pub(crate) fn whole_field_reads_back(
 }
 
 /// Adds each record of `incoming` that no record in force already stands for. One that is in force
-/// under another hash is superseded. `ids` holds the ids used in the ledger before `existing`.
+/// under another hash, or that a later record of the same item follows, is superseded. `ids` holds
+/// the ids used in the ledger before `existing`.
 fn append_moves(
     existing: &mut Vec<MetaRecord>,
     incoming: &[MetaRecord],
@@ -101,6 +102,13 @@ fn append_moves(
             if rec.value_hash.is_none() || held.value_hash == rec.value_hash {
                 continue;
             }
+            new.supersedes = Some(held.id.clone());
+        } else if let Some(held) = existing
+            .iter()
+            .rev()
+            .find(|r| live.contains(&r.id) && is_same_move(r, rec) && gives_same_item(r, rec))
+        {
+            // A later record follows it. The link lets another copy of the ledger retire both.
             new.supersedes = Some(held.id.clone());
         }
         new.id = unused_id(&mut ids, new.id);
