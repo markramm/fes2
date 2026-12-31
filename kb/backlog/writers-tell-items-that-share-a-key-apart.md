@@ -24,9 +24,9 @@ Readers tell two sources with one `url` apart by `value_hash` since `meta-fields
 - `fes patch --set sources=...` refuses with `META_ITEM_UNMATCHED` when such sources have meta values, even if the payload leaves them unchanged.
 - `fes claims` does not show ledger values for two claims with one `id`, though `kb_meta` does. Read from `crates/fes2-engine/src/claims.rs`, not tried.
 
-- `fes patch --set sources=...` does not see that a source with an `id:` has meta values when their record names it only by `source_ref`, as Pyrite writes. So it does not refuse a payload that leaves that source out. Read from `item_has_meta` in `crates/fes2-engine/src/write/meta.rs`, not tried.
-
 The first two lose nothing.
+
+`fes patch --set sources=...` did not see that a source with an `id:` has meta values when their record names it only by `source_ref`, as Pyrite writes. It let a payload leave that source out, and it wrote a check read from `meta_fields` onto the edited source. That is fixed in PR #88.
 
 MCP `kb_meta_append` recorded a check of the second source as a check of the first. That is fixed in PR #88: `data.source_index` picks the item, and a request that picks none is refused.
 

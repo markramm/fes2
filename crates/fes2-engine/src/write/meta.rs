@@ -19,8 +19,9 @@ use crate::read::read_meta_with_status;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     closed_split_keys_for_field, compute_item_value_hash, extract_item_id, extract_list_item_key,
-    extract_record_item_key, extract_source_ref, EntryId, EpistemicState, ErrorCode, FesError,
-    MetaFieldDecl, MetaKind, MetaRecord, PatchOp, VerificationStatus,
+    extract_record_item_key, extract_source_ref, find_record_item, EntryId, EpistemicState,
+    ErrorCode, FesError, ItemKeys, MetaFieldDecl, MetaKind, MetaRecord, PatchOp, RecordItem,
+    VerificationStatus,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -90,6 +91,7 @@ pub(crate) fn reconcile_patch_split_meta(
                 actor,
                 split_keys: &split_keys,
                 field_meta_keys: &field_meta_keys,
+                records: &active_records,
             },
             existing_items,
             value,
@@ -138,13 +140,7 @@ fn collect_protected_split_keys(
 
 fn collect_active_item_meta_keys(field: &str, records: &[MetaRecord]) -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
-    let field_target = format!("field:{field}");
-    for rec in records {
-        let matches_field = rec.data.get("source_key").and_then(Value::as_str) == Some(field)
-            || rec.target == field_target;
-        if !matches_field {
-            continue;
-        }
+    for rec in records.iter().filter(|r| is_record_of_field(field, r)) {
         if let Some(k) = extract_record_item_key(field, rec) {
             keys.insert(k);
         }
@@ -152,11 +148,17 @@ fn collect_active_item_meta_keys(field: &str, records: &[MetaRecord]) -> BTreeSe
     keys
 }
 
+fn is_record_of_field(field: &str, rec: &MetaRecord) -> bool {
+    rec.data.get("source_key").and_then(Value::as_str) == Some(field)
+        || rec.target.strip_prefix("field:") == Some(field)
+}
+
 struct ListReconcileCtx<'a> {
     field: &'a str,
     actor: &'a str,
     split_keys: &'a BTreeSet<String>,
     field_meta_keys: &'a BTreeSet<String>,
+    records: &'a [MetaRecord],
 }
 
 fn reconcile_list_field_set(
@@ -495,7 +497,23 @@ fn item_has_meta(ctx: &ListReconcileCtx<'_>, item: &Value) -> bool {
             return true;
         }
     }
-    false
+    readers_attach_a_record(ctx, item)
+}
+
+/// `true` when `meta_fields` gives `item` values of a record, also one that names a source with an
+/// `id:` only by its URL. A caller may have read those values, so an edit must not write them back.
+fn readers_attach_a_record(ctx: &ListReconcileCtx<'_>, item: &Value) -> bool {
+    let Ok(hash) = compute_item_value_hash(ctx.field, item) else {
+        return false;
+    };
+    let keys = [ItemKeys::of(ctx.field, item)];
+    ctx.records
+        .iter()
+        .filter(|r| is_record_of_field(ctx.field, r))
+        .any(|r| {
+            let has_hash = |_| r.value_hash.as_deref() == Some(hash.as_str());
+            find_record_item(ctx.field, r, &keys, has_hash) == RecordItem::Found(0)
+        })
 }
 
 fn effective_match_key(field: &str, item: &Value) -> Option<String> {

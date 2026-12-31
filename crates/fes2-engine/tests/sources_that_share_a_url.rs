@@ -4,7 +4,8 @@
 use crate::meta_inline_markers::Kb;
 use fes2_model::{
     compute_item_value_hash, EntryProjection, ErrorCode, FesError, GetRequest, MetaAppendRequest,
-    MetaKind, MetaListRequest, Outcome, QueryRequest, Request, VerificationStatus,
+    MetaKind, MetaListRequest, Outcome, PatchOp, PatchRequest, QueryRequest, Request,
+    VerificationStatus,
 };
 use serde_json::{json, Value};
 
@@ -398,4 +399,50 @@ fn a_new_check_is_refused_when_source_index_points_at_a_source_with_an_id() {
             record("r", "", 1, "B")["value_hash"]
         );
     }
+}
+
+fn set_sources(kb: &Kb, value: Value) -> Result<(), FesError> {
+    kb.engine()
+        .execute(Request::Patch(PatchRequest {
+            id: "n1".into(),
+            ops: vec![PatchOp::Set {
+                field: "sources".into(),
+                value,
+            }],
+            ..Default::default()
+        }))
+        .map(|_| ())
+}
+
+/// `meta_fields` gives the check of a source with an `id:` that a record names only by its URL. A
+/// caller who edits that source and writes the list back must not write the check into the file.
+#[test]
+fn a_check_read_from_meta_fields_is_not_written_back_onto_an_edited_source() {
+    for item_id in [None, Some("s1")] {
+        let kb = Kb::new(&["sources[].verified"], WITH_ID);
+        kb.write_ledger(&[record_of_s1("r-1", item_id, json!({"verified": true}))]);
+        let mut sources = kb.get().meta_fields.unwrap()["sources"].clone();
+        assert_eq!(sources[0]["verified"], true);
+
+        let left_out = json!([{"title": "C", "url": "https://example.org/c"}]);
+        let err = set_sources(&kb, left_out).unwrap_err();
+        assert_eq!(err.code, ErrorCode::MetaItemUnmatched);
+
+        sources[0]["title"] = json!("changed");
+        set_sources(&kb, sources).unwrap();
+        assert!(kb.file().contains("title: changed"), "{}", kb.file());
+        assert!(!kb.file().contains("verified"), "{}", kb.file());
+    }
+}
+
+/// The record is about the source beside it, so the source with the `id:` can still be left out.
+#[test]
+fn a_check_of_the_source_beside_it_does_not_protect_a_source_with_an_id() {
+    let b = "  - title: B\n    url: https://example.org/a\n";
+    let kb = Kb::new(&["sources[].verified"], &format!("{WITH_ID}{b}"));
+    kb.write_ledger(&[record("r-b", "checker", 1, "B")]);
+    set_sources(&kb, json!([{"title": "B", "url": URL}])).unwrap();
+    assert!(!kb.file().contains("s1"), "{}", kb.file());
+    let got = kb.get().meta_fields.unwrap();
+    assert_eq!(got["sources"][0]["verified"], true);
 }
