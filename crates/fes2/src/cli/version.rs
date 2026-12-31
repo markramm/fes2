@@ -15,7 +15,7 @@ pub(crate) const CLI_VERSION_BANNER: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (",
     env!("FES2_GIT_SHA"),
-    ", api=v2, schema=v2, index=v307, lease_schema=v2)"
+    ", api=v2, schema=v2, index=v309, lease_schema=v2)"
 );
 
 pub(crate) fn current_exe_display() -> String {

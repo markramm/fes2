@@ -3,6 +3,7 @@
 pub(crate) mod blockers;
 pub(crate) mod links;
 pub(crate) mod markdown_links;
+pub(crate) mod orphan_meta;
 pub(crate) mod protocol_slots;
 pub(crate) mod readme;
 pub(crate) mod schema;
@@ -14,14 +15,13 @@ use crate::library::KbHandle;
 use crate::lint::blockers::lint_unclearable_blockers;
 use crate::lint::links::{classify_broken_link, lint_asset_embeds};
 use crate::lint::markdown_links::lint_markdown_links;
+use crate::lint::orphan_meta::lint_orphan_meta;
 use crate::lint::schema::{lint_entry_schema_and_links, lint_kb_schema_compat, UndeclaredFields};
 use crate::lint::topology::lint_kb_topology;
 use crate::orient::file::lint_orient_profile_file_paths;
 use crate::validate::state_rules::lint_kb_unique_while_open;
 use crate::validate::LintValidationContext;
-use crate::write::paths::{
-    keep_records_hint, read_meta_rel_path_bytes_safe, validate_kb_meta_tree_no_symlinks,
-};
+use crate::write::paths::{read_meta_rel_path_bytes_safe, validate_kb_meta_tree_no_symlinks};
 use fes2_index::sync::body_links::MARKDOWN_LINK;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
@@ -301,65 +301,7 @@ fn lint_kb_index_hygiene(
         ));
     }
 
-    for (meta_rel, entry_id) in index.list_orphan_meta_files(handle.name())? {
-        if is_tombstoned_meta_file(handle, &meta_rel)? {
-            continue;
-        }
-        let folded_id = index.entry_exists_case_insensitive(handle.name(), &entry_id);
-        let numeric_id = match folded_id {
-            Some(_) => None,
-            None => numeric_id_of_file(handle, index, &entry_id),
-        };
-        let live_id = folded_id.as_ref().or(numeric_id.as_ref());
-        let message = match live_id {
-            Some(live) => format!(
-                "meta ledger belongs to '{entry_id}', but the entry's id is '{live}', so its records are not read"
-            ),
-            None => format!("meta ledger references missing entry '{entry_id}'"),
-        };
-        let mut finding = LintFinding::new(
-            handle.name(),
-            Some(entry_id.clone()),
-            meta_rel,
-            LintSeverity::Warning,
-            "orphan_meta",
-            message,
-        );
-        finding.hint = folded_id
-            .map(|live| keep_records_hint(&entry_id, &live))
-            .or_else(|| numeric_id.map(|live| numeric_id_records_hint(&entry_id, &live)));
-        findings.push(finding);
-    }
-    Ok(())
-}
-
-/// The id of the file `<path_id>.md` when its `id:` is a number or a boolean. FeS2 once named such
-/// an entry by its path, so a ledger of that name can hold its records.
-fn numeric_id_of_file(handle: &KbHandle, index: &SqliteIndex, path_id: &str) -> Option<String> {
-    let rel_path = format!("{path_id}.md");
-    let live_id = index.entry_id_by_rel_path(handle.name(), &rel_path)?;
-    let raw = handle.read_entry_raw(&rel_path).ok()?;
-    let parsed = parse_entry_lenient(&raw, path_id).ok()?;
-    let is_text = parsed.fields.get("id")?.is_string();
-    (!is_text).then_some(live_id)
-}
-
-fn numeric_id_records_hint(path_id: &str, live_id: &str) -> String {
-    let file = fes2_model::encode_meta_filename_str(live_id);
-    format!(
-        "Do not delete the records. Move the lines of this file to the end of `{file}`, or change \
-         the entry's id to `id: {path_id}`."
-    )
-}
-
-fn is_tombstoned_meta_file(handle: &KbHandle, meta_rel: &str) -> Result<bool, FesError> {
-    let bytes = match read_meta_rel_path_bytes_safe(handle, meta_rel) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return Ok(false),
-        Err(err) if err.code == ErrorCode::OutsideKbRoot => return Err(err),
-        Err(_) => return Ok(false),
-    };
-    Ok(fes2_model::parse_meta_jsonl_bytes_tolerant(&bytes).ended_at_delete_boundary)
+    lint_orphan_meta(handle, index, findings)
 }
 
 fn lint_single_kb(

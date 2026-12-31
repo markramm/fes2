@@ -139,6 +139,11 @@ fn lint_says_where_records_stored_under_the_path_belong() {
     let kb = Kb::new(&["note"], "note: v\n");
     kb.migrate();
     kb.edit("id: n1", "id: 2024");
+    let meta = kb.root.join(".kb/meta");
+    let numbered = kb.file().replace("id: 2024", "id: 77");
+    std::fs::write(kb.root.join("My Note.md"), numbered).unwrap();
+    std::fs::copy(meta.join("n1.jsonl"), meta.join("my-note.jsonl")).unwrap();
+    std::fs::copy(meta.join("n1.jsonl"), meta.join("gone.jsonl")).unwrap();
     let Outcome::Lint(out) = kb
         .engine()
         .execute(Request::Lint(LintRequest::default()))
@@ -146,9 +151,23 @@ fn lint_says_where_records_stored_under_the_path_belong() {
     else {
         panic!("expected Outcome::Lint");
     };
-    let found = out.findings.iter().find(|f| f.rule == "orphan_meta");
-    let found = found.unwrap_or_else(|| panic!("{:?}", out.findings));
-    assert!(found.message.contains("id is '2024'"), "{}", found.message);
-    let hint = found.hint.as_deref().unwrap();
-    assert!(hint.contains("`2024.jsonl`"), "{hint}");
+    for (ledger, live) in [
+        ("n1", Some("2024")),
+        ("my-note", Some("77")),
+        ("gone", None),
+    ] {
+        let found = out
+            .findings
+            .iter()
+            .find(|f| f.rule == "orphan_meta" && f.id.as_deref() == Some(ledger))
+            .unwrap_or_else(|| panic!("{ledger}: {:?}", out.findings));
+        let Some(live) = live else {
+            assert_eq!(found.hint, None);
+            continue;
+        };
+        let says = format!("id is '{live}'");
+        assert!(found.message.contains(&says), "{}", found.message);
+        let hint = found.hint.as_deref().unwrap();
+        assert!(hint.contains(&format!("`{live}.jsonl`")), "{hint}");
+    }
 }
