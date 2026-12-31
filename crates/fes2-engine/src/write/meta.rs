@@ -19,9 +19,9 @@ use crate::read::read_meta_with_status;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     closed_split_keys_for_field, compute_item_value_hash, extract_item_id, extract_list_item_key,
-    extract_record_item_key, extract_source_ref, find_record_item, EntryId, EpistemicState,
-    ErrorCode, FesError, ItemKeys, MetaFieldDecl, MetaKind, MetaRecord, PatchOp, RecordItem,
-    VerificationStatus,
+    extract_record_item_key, extract_source_ref, find_record_item, live_meta_records, EntryId,
+    EpistemicState, ErrorCode, FesError, ItemKeys, MetaFieldDecl, MetaKind, MetaRecord, PatchOp,
+    RecordItem, VerificationStatus,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,7 +91,7 @@ pub(crate) fn reconcile_patch_split_meta(
                 actor,
                 split_keys: &split_keys,
                 field_meta_keys: &field_meta_keys,
-                records: &active_records,
+                items_of_records: &items_of_records(field, existing_items, &active_records),
             },
             existing_items,
             value,
@@ -158,7 +158,8 @@ struct ListReconcileCtx<'a> {
     actor: &'a str,
     split_keys: &'a BTreeSet<String>,
     field_meta_keys: &'a BTreeSet<String>,
-    records: &'a [MetaRecord],
+    /// The existing items a record in force is about, by the rule the readers use.
+    items_of_records: &'a BTreeSet<usize>,
 }
 
 fn reconcile_list_field_set(
@@ -169,7 +170,11 @@ fn reconcile_list_field_set(
     warnings: &mut Vec<String>,
 ) -> Result<Value, FesError> {
     let Value::Array(incoming_items) = incoming_val else {
-        if existing_items.iter().any(|it| item_has_meta(ctx, it)) {
+        if existing_items
+            .iter()
+            .enumerate()
+            .any(|(i, it)| item_has_meta(ctx, i, it))
+        {
             return Err(FesError::new(
                 ErrorCode::MetaItemUnmatched,
                 format!(
@@ -189,7 +194,7 @@ fn reconcile_list_field_set(
     let mut updated_incoming = incoming_items.clone();
 
     for (e_idx, e_item) in existing_items.iter().enumerate() {
-        let has_meta = item_has_meta(ctx, e_item);
+        let has_meta = item_has_meta(ctx, e_idx, e_item);
         if !has_meta {
             continue;
         }
@@ -271,11 +276,11 @@ fn check_duplicate_keys(
     incoming_items: &[Value],
 ) -> Result<(), FesError> {
     let mut existing_counts: BTreeMap<String, (usize, bool)> = BTreeMap::new();
-    for item in existing_items {
+    for (idx, item) in existing_items.iter().enumerate() {
         if let Some(k) = effective_match_key(ctx.field, item) {
             let entry = existing_counts.entry(k).or_insert((0, false));
             entry.0 += 1;
-            if item_has_meta(ctx, item) {
+            if item_has_meta(ctx, idx, item) {
                 entry.1 = true;
             }
         }
@@ -483,7 +488,10 @@ fn build_stale_split_record(
     }
 }
 
-fn item_has_meta(ctx: &ListReconcileCtx<'_>, item: &Value) -> bool {
+fn item_has_meta(ctx: &ListReconcileCtx<'_>, idx: usize, item: &Value) -> bool {
+    if ctx.items_of_records.contains(&idx) {
+        return true;
+    }
     if !extract_in_file_split_keys(item, ctx.split_keys).is_empty() {
         return true;
     }
@@ -497,23 +505,30 @@ fn item_has_meta(ctx: &ListReconcileCtx<'_>, item: &Value) -> bool {
             return true;
         }
     }
-    readers_attach_a_record(ctx, item)
+    false
 }
 
-/// `true` when `meta_fields` gives `item` values of a record, also one that names a source with an
-/// `id:` only by its URL. A caller may have read those values, so an edit must not write them back.
-fn readers_attach_a_record(ctx: &ListReconcileCtx<'_>, item: &Value) -> bool {
-    let Ok(hash) = compute_item_value_hash(ctx.field, item) else {
-        return false;
-    };
-    let keys = [ItemKeys::of(ctx.field, item)];
-    ctx.records
+/// The indexes of the `items` that a record in force is about, also when it names a source with an
+/// `id:` only by its URL. A record whose item changed counts for every item with its key: a caller
+/// may still hold the values it gave before the edit, and they must not be written back.
+fn items_of_records(field: &str, items: &[Value], records: &[MetaRecord]) -> BTreeSet<usize> {
+    let keys: Vec<ItemKeys> = items.iter().map(|it| ItemKeys::of(field, it)).collect();
+    let hashes: Vec<Option<String>> = items
         .iter()
-        .filter(|r| is_record_of_field(ctx.field, r))
-        .any(|r| {
-            let has_hash = |_| r.value_hash.as_deref() == Some(hash.as_str());
-            find_record_item(ctx.field, r, &keys, has_hash) == RecordItem::Found(0)
+        .map(|it| compute_item_value_hash(field, it).ok())
+        .collect();
+    live_meta_records(records)
+        .into_iter()
+        .filter(|r| is_record_of_field(field, r))
+        .flat_map(|r| {
+            let has_hash = |i: usize| r.value_hash.is_some() && hashes[i] == r.value_hash;
+            match find_record_item(field, r, &keys, has_hash) {
+                RecordItem::Found(i) => vec![i],
+                RecordItem::Changed(with_key) | RecordItem::Duplicates(with_key) => with_key,
+                RecordItem::NoKey | RecordItem::Missing => Vec::new(),
+            }
         })
+        .collect()
 }
 
 fn effective_match_key(field: &str, item: &Value) -> Option<String> {

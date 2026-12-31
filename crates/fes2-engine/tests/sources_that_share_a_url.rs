@@ -428,10 +428,14 @@ fn a_check_read_from_meta_fields_is_not_written_back_onto_an_edited_source() {
         let err = set_sources(&kb, left_out).unwrap_err();
         assert_eq!(err.code, ErrorCode::MetaItemUnmatched);
 
-        sources[0]["title"] = json!("changed");
-        set_sources(&kb, sources).unwrap();
-        assert!(kb.file().contains("title: changed"), "{}", kb.file());
-        assert!(!kb.file().contains("verified"), "{}", kb.file());
+        // The first edit makes the record stale. The list the caller holds still has the check.
+        for title in ["changed", "again"] {
+            sources[0]["title"] = json!(title);
+            set_sources(&kb, sources.clone()).unwrap();
+            let file = kb.file();
+            assert!(file.contains(&format!("title: {title}")), "{file}");
+            assert!(!file.contains("verified"), "{file}");
+        }
     }
 }
 
@@ -445,4 +449,18 @@ fn a_check_of_the_source_beside_it_does_not_protect_a_source_with_an_id() {
     assert!(!kb.file().contains("s1"), "{}", kb.file());
     let got = kb.get().meta_fields.unwrap();
     assert_eq!(got["sources"][0]["verified"], true);
+}
+
+/// No reader gives a value of a superseded record, so it does not protect its source either.
+#[test]
+fn a_superseded_check_named_by_url_does_not_protect_a_source_with_an_id() {
+    let kb = Kb::new(&["sources[].verified"], WITH_ID);
+    let old = record_of_s1("r-1", None, json!({"verified": true}));
+    let mut new = record("r-2", "checker", 0, "C");
+    new["source_ref"] = json!("https://example.org/c");
+    new["supersedes"] = json!("r-1");
+    kb.write_ledger(&[old, new]);
+    assert_eq!(s1(&kb, "verified"), Value::Null);
+    set_sources(&kb, json!([{"title": "C", "url": "https://example.org/c"}])).unwrap();
+    assert!(!kb.file().contains("s1"), "{}", kb.file());
 }
