@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: high
 rank: 5
-status: accepted
+status: review
 ---
 
 # Inline and reads must find the ledger of an entry with a numeric id
@@ -26,4 +26,4 @@ Use one function for the id of an entry everywhere, or have `fes migrate` leave 
 
 ## Acceptance Criteria
 
-- [ ] After the steps above, the value is returned and restored, or it never left the file.
+- [x] After the steps above, the value is returned and restored, or it never left the file.
