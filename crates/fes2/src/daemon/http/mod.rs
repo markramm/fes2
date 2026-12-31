@@ -3,6 +3,7 @@
 
 pub(crate) mod assets;
 pub(crate) mod assets_fs;
+pub(crate) mod chunked;
 pub mod cors;
 pub(crate) mod discovery;
 pub(crate) mod inspector;
@@ -19,6 +20,7 @@ use crate::daemon::auth::{
 use crate::daemon::http::assets::{
     handle_asset_get, handle_asset_post, write_asset_method_not_allowed,
 };
+use crate::daemon::http::chunked::read_body;
 use crate::daemon::http::cors::{
     check_loopback_guards, same_site_cookie_mismatch_note, write_cors_preflight,
 };
@@ -29,12 +31,12 @@ use crate::daemon::http::sse::handle_sse;
 use crate::daemon::http::wire::{
     parse_query_params, read_http_head, write_bearer_unauthorized, write_json_response,
     write_method_not_allowed, write_rpc_envelope, write_unauthorized, write_unsupported_media_type,
-    HttpRequest, HttpStream, MAX_BODY_BYTES,
+    HttpRequest, HttpStream,
 };
 use crate::daemon::DaemonState;
 use fes2_model::{ErrorCode, FesError, Principal, Request, RpcEnvelope};
 use serde_json::{json, Value};
-use std::io::{BufReader, Read};
+use std::io::BufReader;
 use std::net::TcpStream;
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
@@ -141,6 +143,13 @@ fn dispatch_authenticated_route(
             write_asset_method_not_allowed(stream, &req.method, &req.path, origin)
         }
         ("POST", "/mcp") => handle_mcp_http(stream, req, state, &principal, origin),
+        // MCP clients try `GET` for a server-to-client stream; 405 tells them there is none.
+        (_, "/mcp") => write_method_not_allowed(
+            stream,
+            "POST",
+            &format!("{} /mcp is not allowed; use POST /mcp", req.method),
+            origin,
+        ),
         _ => write_json_response(
             stream,
             404,
@@ -176,40 +185,6 @@ fn write_wire_err(
         json!({ "error": msg })
     };
     write_json_response(stream, status, reason, &payload, None, origin);
-}
-
-fn read_bounded_http_body(
-    mut reader: BufReader<&mut HttpStream>,
-    content_len: usize,
-    asset_env: bool,
-    origin: Option<&str>,
-) -> Option<Vec<u8>> {
-    if content_len > MAX_BODY_BYTES {
-        write_wire_err(
-            reader.into_inner(),
-            asset_env,
-            413,
-            "Payload Too Large",
-            "HTTP body exceeds 4 MiB limit".to_owned(),
-            origin,
-        );
-        return None;
-    }
-    let mut body = vec![0u8; content_len];
-    if content_len > 0 {
-        if let Err(err) = reader.read_exact(&mut body) {
-            write_wire_err(
-                reader.into_inner(),
-                asset_env,
-                400,
-                "Bad Request",
-                format!("incomplete HTTP body: {err}"),
-                origin,
-            );
-            return None;
-        }
-    }
-    Some(body)
 }
 
 fn read_guarded_http_request(
@@ -270,13 +245,19 @@ fn read_guarded_http_request(
             return GuardOutcome::Handled;
         }
     };
-    let Some(body) = read_bounded_http_body(
-        reader,
-        head.content_len,
-        asset_env,
-        validated_origin.as_deref(),
-    ) else {
-        return GuardOutcome::Handled;
+    let body = match read_body(&mut reader, head.framing) {
+        Ok(b) => b,
+        Err((status, reason, msg)) => {
+            write_wire_err(
+                reader.into_inner(),
+                asset_env,
+                status,
+                reason,
+                msg,
+                validated_origin.as_deref(),
+            );
+            return GuardOutcome::Handled;
+        }
     };
     GuardOutcome::Ready(
         HttpRequest {

@@ -113,6 +113,7 @@ fn markdown_renders_queue_board_ready_check_and_review_variants_sanitized() {
             total_ready: 1,
             items: vec![item.clone()],
             skipped_files: Vec::new(),
+            graph_truncated: false,
         }),
         &[
             "## Ready Queue",
@@ -455,6 +456,7 @@ fn markdown_surfaces_unreadable_kbs_and_hit_model_truncation_sanitized() {
             filters_applied: Vec::new(),
             filters_dropped: Vec::new(),
             truncated_by: None,
+            graph_truncated: false,
             body_truncated_by_model: true,
         })),
         &[

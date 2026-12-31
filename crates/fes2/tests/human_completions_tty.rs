@@ -249,6 +249,7 @@ fn tty_rendering_no_debug_dumps_help_headings_and_non_tty_cas_refusal() -> TestR
             filters_applied: Vec::new(),
             filters_dropped: Vec::new(),
             truncated_by: None,
+            graph_truncated: false,
             body_truncated_by_model: false,
         })),
         OutputFormat::Text,

@@ -64,7 +64,7 @@ pub(crate) struct ProtoGroup {
 pub(crate) struct ProtocolWherePlan {
     groups: BTreeMap<(ProtoTable, Option<String>), ProtoGroup>,
     within_distances: Option<BTreeMap<EntryKey, f64>>,
-    graph: GraphWherePlan,
+    pub(crate) graph: GraphWherePlan,
     used_financial_alias: bool,
 }
 

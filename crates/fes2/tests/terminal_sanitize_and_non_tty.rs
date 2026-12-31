@@ -472,6 +472,7 @@ fn render_options_toggles_compact_field_truncation_deterministically() {
         filters_applied: Vec::new(),
         filters_dropped: Vec::new(),
         truncated_by: None,
+        graph_truncated: false,
         body_truncated_by_model: false,
     }));
 

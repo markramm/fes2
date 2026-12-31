@@ -5,7 +5,7 @@
 //! the bytes.
 
 use crate::render::orient::render_orient_text;
-use crate::render::outline::skipped_files_note;
+use crate::render::outline::{graph_truncated_note, skipped_files_note};
 use crate::render::sanitize::{
     sanitize_terminal_inline as s_in, sanitize_terminal_multiline as s_ml,
 };
@@ -146,6 +146,7 @@ fn render_agent_query(q: &QueryOutcome) -> String {
     for note in &q.filters_dropped {
         lines.push(format!("filter_dropped: {}", s_in(note)));
     }
+    lines.extend(graph_truncated_note(q.graph_truncated));
     lines.extend(skipped_files_note(&q.skipped_files));
     lines.join("\n")
 }

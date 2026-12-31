@@ -2,17 +2,21 @@
 //! written too recently for its timestamp to tell the two writes apart.
 #![allow(clippy::unwrap_used)]
 
-use fes2_index::{KbDiskSource, SqliteIndex};
+use fes2_index::{KbDiskSource, KbSyncStats, SqliteIndex};
 use fes2_model::{render_init_kb_yaml, InitTemplate, KbSchema};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
 
 fn write_note(root: &Path, id: &str, title: &str, mtime: SystemTime) {
-    let path = root.join(format!("{id}.md"));
     let md = format!("---\nid: {id}\ntitle: {title}\ntype: note\n---\n\nBody.\n");
-    std::fs::write(&path, md).unwrap();
-    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    write_file(&root.join(format!("{id}.md")), &md, mtime);
+}
+
+fn write_file(path: &Path, content: &str, mtime: SystemTime) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, content).unwrap();
+    let file = std::fs::File::options().write(true).open(path).unwrap();
     file.set_modified(mtime).unwrap();
 }
 
@@ -47,6 +51,10 @@ impl Kb {
     }
 
     fn sync(&mut self) -> Vec<String> {
+        self.sync_stats().changed_ids
+    }
+
+    fn sync_stats(&mut self) -> KbSyncStats {
         let root = self.root();
         self.index
             .sync_kb(&KbDiskSource {
@@ -56,7 +64,6 @@ impl Kb {
                 schema_raw: &self.yaml,
             })
             .unwrap()
-            .changed_ids
     }
 
     fn sql(&self) -> rusqlite::Connection {
@@ -92,6 +99,47 @@ fn same_size_edit_in_the_same_mtime_tick_is_reindexed() {
     write_note(&kb.root(), "a", "Title 2", tick);
     assert_eq!(kb.sync(), vec!["a".to_owned()]);
     assert_eq!(kb.title("a"), "Title 2");
+}
+
+#[test]
+fn same_size_ledger_and_manifest_edits_in_one_mtime_tick_are_seen() {
+    let mut kb = Kb::new();
+    let tick = SystemTime::now() + Duration::from_secs(3600);
+    write_note(&kb.root(), "a", "Title", tick);
+    for rel in [".kb/artifacts/manifest.jsonl", ".kb/meta/a.jsonl"] {
+        write_file(&kb.root().join(rel), "{\"v\":1}\n", tick);
+        kb.sync();
+        assert!(kb.sync_stats().changed_paths.is_empty());
+
+        write_file(&kb.root().join(rel), "{\"v\":2}\n", tick);
+        assert_eq!(kb.sync_stats().changed_paths, vec![rel.to_owned()]);
+    }
+}
+
+/// The limit stated in `docs/architecture.md` ("Which edits sync sees"), and its two remedies.
+#[test]
+fn same_size_edit_with_an_old_mtime_put_back_needs_a_touch_or_a_rebuild() {
+    let mut kb = Kb::new();
+    let old = SystemTime::now() - Duration::from_secs(3600);
+    write_note(&kb.root(), "a", "Title 1", old);
+    kb.sync();
+
+    write_note(&kb.root(), "a", "Title 2", old);
+    assert!(kb.sync().is_empty());
+    assert_eq!(kb.title("a"), "Title 1");
+
+    // An older time is as good as a newer one.
+    let older = old - Duration::from_secs(3600);
+    write_note(&kb.root(), "a", "Title 2", older);
+    assert_eq!(kb.sync(), vec!["a".to_owned()]);
+    assert_eq!(kb.title("a"), "Title 2");
+
+    write_note(&kb.root(), "a", "Title 3", older);
+    assert!(kb.sync().is_empty());
+    kb.db = kb.tmp.path().join("rebuilt.db");
+    kb.index = SqliteIndex::open(&kb.db).unwrap();
+    kb.sync();
+    assert_eq!(kb.title("a"), "Title 3");
 }
 
 #[test]

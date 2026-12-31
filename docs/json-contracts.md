@@ -169,6 +169,7 @@ Every event says who made the change. For a request to the daemon, `actor` is th
   - `filters_applied`: list of active filters actually enforced (e.g. `"mode=hybrid"`, `"min_score=0.38"`, `"kb=alpha"`, `"exclude_kb=scratch"`, `"type=task"`, `"exclude_type=conductor-tick"`, `"tag=urgent"`, `"exclude_tag=wip"`, `"where:priority>=7"`, `"has_meta=verification"`), omitted when empty. For `semantic`/`hybrid` text queries, `min_score=<val>` (or `min_score=<kb1>:<v1>,<kb2>:<v2>` when searched KBs configure different cutoffs) always reports the effective cutoff used.
   - `filters_dropped`: list of requested filters that were dropped, ignored, or degraded (e.g. `"exclude_kb=unknown (not in scope)"` without leaking unauthorized KB existence, `"exclude_type=unknown (unknown type)"`, or `"mode=hybrid (degraded to lexical: unembedded KBs)"`), omitted when empty. Inline `field:value` text is searched as text, so each such token that names `type`, `tag`, or a field of a searched KB is listed here with the parameter that would apply it (e.g. ``"status:open (searched as text, not a filter; use `--where status=open` (`where` over MCP and HTTP))"``). Quoted phrases, URLs, and `kb:id` references are not listed.
   - `truncated_by`: explicit truncation reason when hits were capped (`"limit"`, `"offset"`, or `"facets_only"`), omitted when null.
+  - `graph_truncated` (omitted when `false`): `true` when a `graph.*` walk (`reachable`, `descendants_of`, `ancestors_of`, `downstream_of`, `upstream_of`) reached its cap of 50,000 visited entries, the starting entry included, and left out at least one more within `graph.max_depth`. Entries may then be missing from the result, `total` and `facets`; with `!=`, entries that should have been excluded may be present. Name fewer relations or set a lower `graph.max_depth` to get a complete answer. It is separate from `truncated_by`, so both can be set. `queue ready` (`QueueReadyOutcome`) has the same field. Stopping at `graph.max_depth` is not reported, and `graph.cycles` has no cap. `--format ids`, and `--jsonl` without `--batch`, print hits only, so they do not carry it.
   - `body_truncated_by_model` (on both `EntryHit` and `QueryOutcome`, omitted when `false`): `true` when semantic/hybrid embedding or cross-encoder reranking windowed/chunked a hit's body beyond the single-passage model cap.
 - `unreadable_kbs`: `[{ "kb": "...", "path": "...", "error_code": "PERMISSION_DENIED", "reason": "..." }]` (omitted when empty; strictly filtered by `ReadScope`).
 - `skipped_files`: `["<kb>:<path>"]`, the entry files in the searched KBs that could not be parsed, so no hit can come from them (omitted when empty; filtered by `ReadScope`). `queue ready` (`QueueReadyOutcome`) has the same field. `lint` gives the error for each file.
@@ -210,6 +211,13 @@ Every event says who made the change. For a request to the daemon, `actor` is th
 
 ## 5. MCP Tool Contract (`tools/call`)
 
+Transport, over stdio and `POST /mcp`:
+
+- A JSON-RPC batch (up to 64 messages) runs in order and is answered by one array with a reply per request. Notifications and client responses get no reply; a batch of only those gets `202` over HTTP and nothing over stdio. An empty or longer batch gets one `-32600` error and runs nothing. `initialize` inside a batch gets `-32600`. Batches are answered whatever protocol version was agreed, although MCP dropped them in `2025-06-18`.
+- A message with neither a string `method` nor a `result` or `error` gets `-32600`.
+- `/mcp` answers any method but `POST` (and `OPTIONS` preflight) with `405` and `Allow: POST`.
+- An `MCP-Protocol-Version` header naming an unsupported version gets `400` with a `-32600` error that lists the supported ones. Without the header the request is served.
+
 MCP preserves the static 15-tool surface (`ADR-0003`):
 
 - `kb_query` accepts `mode` (`"lexical" | "semantic" | "hybrid"`), `rerank` (`boolean`), `min_score` (`number` in `[-1.0, 1.0]`), `kb` (`string`, merges with `kbs`), `exclude_types` (`string[]`), `exclude_tags` (`string[]`), and `exclude_kbs` (`string[]`).
@@ -236,6 +244,8 @@ MCP preserves the static 15-tool surface (`ADR-0003`):
   - Whenever an `Origin` header is present, it must match `http://<bound-addr>` (case-insensitive, e.g. `http://127.0.0.1:8787`) or an origin explicitly registered via `DaemonHandle::allow_origin`. Cross-port localhost origins (`http://127.0.0.1:<other-port>`), hostname mismatches (`http://localhost:<same-port>` when bound to `127.0.0.1`), `Origin: null`, and non-loopback origins are rejected with `403`.
 - **JSON Media-Type Enforcement (`415 Unsupported Media Type`):**
   - `POST /api/v2/rpc`, `POST /mcp`, and JSON-body `POST /auth/session` require a `Content-Type` header whose media type is `application/json` (case-insensitive, optional parameters such as `; charset=utf-8` accepted). Missing `Content-Type` or non-JSON types (`text/plain`, `application/x-www-form-urlencoded`) are rejected with `415`.
+- **Request Bodies:**
+  - Every route accepts `Content-Length` or `Transfer-Encoding: chunked`, up to 4 MiB decoded (`413`). Chunk extensions and trailers are ignored and limited to 16 KiB together. Both headers at once, a repeated one, or malformed chunks get `400`; any other transfer coding gets `501`. A body that stops arriving for 10 seconds gets `408`.
 - **Ephemeral Session Exchange (`POST /auth/session`):**
   - Exchange a verified bearer token (`Authorization: Bearer <tok>`, `X-Fes2-Token`, or JSON body `{"token": "<tok>"}` with `Content-Type: application/json`) via `POST /auth/session` for an ephemeral, TTL-bounded (`3600s`) `Set-Cookie: fes2_session=<ephemeral-id>; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600` response (`{"ok": true, "expires_in_secs": 3600}`).
   - `GET /auth/session` (and all non-`POST` methods) returns `405 Method Not Allowed` (`Allow: POST`) with no `Set-Cookie`.
