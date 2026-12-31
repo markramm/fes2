@@ -5,6 +5,7 @@
 //! and lists the paths that changed since the last sync.
 
 use crate::fs_scan::{collect_meta_files, DiskFileStat};
+use crate::sql_read::{all_rows, find_row};
 use crate::sync::entry::{epistemic_role_str, sql_err};
 use crate::sync::{KbDiskSource, KbSyncStats, StoredFileStat};
 use fes2_model::{
@@ -95,13 +96,14 @@ pub(crate) fn has_earlier_indexed_path(
     kb: &str,
     id: &str,
     rel_path: &str,
-) -> bool {
-    tx.query_row(
+) -> Result<bool, FesError> {
+    let existing = find_row(
+        tx,
         "SELECT rel_path FROM idx_entry WHERE kb = ?1 AND id = ?2",
         params![kb, id],
         |r| r.get::<_, String>(0),
-    )
-    .is_ok_and(|existing| existing.as_str() < rel_path)
+    )?;
+    Ok(existing.is_some_and(|path| path.as_str() < rel_path))
 }
 
 pub(crate) fn collect_supported_meta_files(
@@ -390,21 +392,16 @@ pub(crate) fn resolve_hashed_meta_entry_id(
     tx: &Transaction<'_>,
     kb: &str,
     fname: &str,
-) -> Option<String> {
-    let mut stmt = tx
-        .prepare_cached(
-            "SELECT id FROM idx_entry WHERE kb = ?1 AND (length(id) > 180 OR instr(id, '/') > 0 OR instr(id, '%') > 0)",
-        )
-        .ok()?;
-    let found = stmt
-        .query_map(params![kb], |r| r.get::<_, String>(0))
-        .ok()?
-        .flatten()
-        .find(|id| {
-            EntryId::parse_lenient(id).is_ok_and(|eid| eid.encoded_meta_filename() == fname)
-        });
-    drop(stmt);
-    found
+) -> Result<Option<String>, FesError> {
+    let ids = all_rows(
+        tx,
+        "SELECT id FROM idx_entry WHERE kb = ?1 AND (length(id) > 180 OR instr(id, '/') > 0 OR instr(id, '%') > 0)",
+        params![kb],
+        |r| r.get::<_, String>(0),
+    )?;
+    Ok(ids.into_iter().find(|id| {
+        EntryId::parse_lenient(id).is_ok_and(|eid| eid.encoded_meta_filename() == fname)
+    }))
 }
 
 pub(crate) fn insert_meta_records(

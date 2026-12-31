@@ -8,7 +8,9 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::read::run_scoped_query;
 use fes2_index::{SemanticQueryContext, SqliteIndex};
-use fes2_model::{Capability, EntryHit, OrientSectionSpec, QueryRequest, ReadScope};
+use fes2_model::{
+    Capability, EntryHit, ErrorCode, FesError, OrientSectionSpec, QueryRequest, ReadScope,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,7 +39,7 @@ pub(crate) fn collect_pack_cards_for_section(
     scope: &ReadScope,
     focal: &PackCardFocal<'_>,
     sec: &OrientSectionSpec,
-) -> Vec<EntryHit> {
+) -> Result<Vec<EntryHit>, FesError> {
     let mut keywords = extract_focal_keywords(focal.kb, focal.title, focal.fields);
     if keywords.is_empty() {
         keywords = extract_library_keywords(scoped);
@@ -59,7 +61,7 @@ pub(crate) fn collect_library_pack_cards(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
     scope: &ReadScope,
-) -> BTreeMap<String, Vec<EntryHit>> {
+) -> Result<BTreeMap<String, Vec<EntryHit>>, FesError> {
     let mut sections = BTreeMap::new();
     let query = PackCardQuery {
         exclude_kb: None,
@@ -68,11 +70,11 @@ pub(crate) fn collect_library_pack_cards(
         cap_words: DEFAULT_PACK_CARD_WORDS,
         require_keyword_match: false,
     };
-    let cards = collect_pack_cards(scoped, index, scope, &query);
+    let cards = collect_pack_cards(scoped, index, scope, &query)?;
     if !cards.is_empty() {
         sections.insert("pack_cards".to_owned(), cards);
     }
-    sections
+    Ok(sections)
 }
 
 pub(crate) fn maybe_append_focal_pack_cards(
@@ -82,9 +84,9 @@ pub(crate) fn maybe_append_focal_pack_cards(
     focal: (&str, &str, &BTreeMap<String, Value>),
     remaining_words: Option<usize>,
     sections: &mut BTreeMap<String, Vec<EntryHit>>,
-) {
+) -> Result<(), FesError> {
     if sections.contains_key("pack_cards") {
-        return;
+        return Ok(());
     }
     let cap_words = remaining_words
         .map_or(DEFAULT_PACK_CARD_WORDS, |rem| {
@@ -92,7 +94,7 @@ pub(crate) fn maybe_append_focal_pack_cards(
         })
         .min(HARD_MAX_PACK_CARD_WORDS);
     if cap_words < 20 {
-        return;
+        return Ok(());
     }
     let (focal_kb, focal_title, focal_fields) = focal;
     let query = PackCardQuery {
@@ -102,10 +104,11 @@ pub(crate) fn maybe_append_focal_pack_cards(
         cap_words,
         require_keyword_match: true,
     };
-    let cards = collect_pack_cards(scoped, index, scope, &query);
+    let cards = collect_pack_cards(scoped, index, scope, &query)?;
     if !cards.is_empty() {
         sections.insert("pack_cards".to_owned(), cards);
     }
+    Ok(())
 }
 
 fn collect_pack_cards(
@@ -113,7 +116,7 @@ fn collect_pack_cards(
     index: &SqliteIndex,
     scope: &ReadScope,
     params: &PackCardQuery<'_>,
-) -> Vec<EntryHit> {
+) -> Result<Vec<EntryHit>, FesError> {
     let pack_handles: Vec<&KbHandle> = scoped
         .authorized_handles(Capability::Read)
         .into_iter()
@@ -125,7 +128,7 @@ fn collect_pack_cards(
         })
         .collect();
     if pack_handles.is_empty() || params.max_items == 0 || params.cap_words == 0 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let pack_names: Vec<String> = pack_handles.iter().map(|h| h.name().to_owned()).collect();
@@ -138,11 +141,14 @@ fn collect_pack_cards(
         ..QueryRequest::default()
     };
     let semantic_ctx = SemanticQueryContext::default();
-    let Ok(outcome) = run_scoped_query(scoped, index, &pack_scope, &req, &semantic_ctx) else {
-        return Vec::new();
+    let outcome = match run_scoped_query(scoped, index, &pack_scope, &req, &semantic_ctx) {
+        Ok(outcome) => outcome,
+        Err(err) if err.code == ErrorCode::IndexError => return Err(err),
+        // The cards are an extra: orient answers without those of a pack that refuses the query.
+        Err(_) => return Ok(Vec::new()),
     };
     if outcome.hits.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let mut scored: Vec<(usize, usize, usize, EntryHit)> = outcome
@@ -162,7 +168,7 @@ fn collect_pack_cards(
     } else if any_kb_ov {
         scored.retain(|(_, kov, _, _)| *kov > 0);
     } else if params.require_keyword_match {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     scored.sort_by(|a, b| {
@@ -174,7 +180,12 @@ fn collect_pack_cards(
 
     let handle_map: BTreeMap<&str, &KbHandle> =
         pack_handles.into_iter().map(|h| (h.name(), h)).collect();
-    select_budgeted_cards(scored, &handle_map, params.max_items, params.cap_words)
+    Ok(select_budgeted_cards(
+        scored,
+        &handle_map,
+        params.max_items,
+        params.cap_words,
+    ))
 }
 
 fn select_budgeted_cards(

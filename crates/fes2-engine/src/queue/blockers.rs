@@ -30,14 +30,14 @@ pub(crate) fn collect_unresolved_blockers(
     for raw in blocked_by_refs {
         let (kb_opt, bid) = split_entry_ref(&raw);
         let bkb = kb_opt.unwrap_or(kb);
-        if !direct_blocker_is_settled(scoped, index, bkb, bid) {
+        if !direct_blocker_is_settled(scoped, index, bkb, bid)? {
             unresolved.push(format!("blocked_by '{raw}'"));
         }
     }
     for raw in depends_on_refs {
         let (kb_opt, did) = split_entry_ref(&raw);
         let dkb = kb_opt.unwrap_or(kb);
-        if !direct_dep_is_settled_or_absent(scoped, index, dkb, did) {
+        if !direct_dep_is_settled_or_absent(scoped, index, dkb, did)? {
             unresolved.push(format!("depends_on '{raw}'"));
         }
     }
@@ -49,14 +49,18 @@ fn direct_blocker_is_settled(
     index: &SqliteIndex,
     bkb: &str,
     bid: &str,
-) -> bool {
+) -> Result<bool, FesError> {
     let Ok(blocker_kb) = scoped.resolve_kb_for(Some(bkb), Capability::Read) else {
-        return false;
+        return Ok(false);
     };
-    let Some(summary) = index.get_entry_summary(blocker_kb.name(), bid) else {
-        return false;
+    let Some(summary) = index.get_entry_summary(blocker_kb.name(), bid)? else {
+        return Ok(false);
     };
-    is_summary_settled(blocker_kb, &summary.entry_type, &summary.fields_json)
+    Ok(is_summary_settled(
+        blocker_kb,
+        &summary.entry_type,
+        &summary.fields_json,
+    ))
 }
 
 fn direct_dep_is_settled_or_absent(
@@ -64,15 +68,17 @@ fn direct_dep_is_settled_or_absent(
     index: &SqliteIndex,
     dkb: &str,
     did: &str,
-) -> bool {
+) -> Result<bool, FesError> {
     let Ok(dep_kb) = scoped.resolve_kb_for(Some(dkb), Capability::Read) else {
-        return true;
+        return Ok(true);
     };
-    let Some(summary) = index.get_entry_summary(dep_kb.name(), did) else {
-        return true;
+    let Some(summary) = index.get_entry_summary(dep_kb.name(), did)? else {
+        return Ok(true);
     };
-    !is_work_item(dep_kb.schema().get_type_spec(&summary.entry_type))
-        || is_summary_settled(dep_kb, &summary.entry_type, &summary.fields_json)
+    Ok(
+        !is_work_item(dep_kb.schema().get_type_spec(&summary.entry_type))
+            || is_summary_settled(dep_kb, &summary.entry_type, &summary.fields_json),
+    )
 }
 
 fn is_summary_settled(handle: &KbHandle, entry_type: &str, fields_json: &str) -> bool {

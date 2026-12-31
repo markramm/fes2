@@ -24,7 +24,7 @@ pub(crate) fn lint_orphan_meta(
             continue;
         }
         let live = index
-            .entry_exists_case_insensitive(handle.name(), &entry_id)
+            .entry_exists_case_insensitive(handle.name(), &entry_id)?
             .map(|live| (keep_records_hint(&entry_id, &live), live))
             .or_else(|| {
                 let live = numeric_id_of_ledger(handle, &entry_files, &meta_rel)?;

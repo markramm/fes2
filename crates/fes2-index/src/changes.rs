@@ -341,7 +341,9 @@ impl SqliteIndex {
         let changed = stats.changed_ids.iter().map(|id| FoundChange {
             kb: kb.to_owned(),
             id: Some(id.clone()),
-            path: self.entry_rel_path(kb, id),
+            // The index is already committed, so the change is logged even if its path cannot be
+            // read. The next read of the entry finds the damage.
+            path: self.entry_rel_path(kb, id).unwrap_or_default(),
             op: FS_CHANGED,
         });
         let removed = stats.removed_ids.iter().map(|id| FoundChange {

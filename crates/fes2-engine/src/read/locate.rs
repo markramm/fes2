@@ -151,14 +151,14 @@ fn try_locate_by_rel_path<'a>(
     if let Some(kb) = effective_kb {
         let handle = scoped.resolve_kb_for(Some(kb), Capability::Read)?;
         scoped.require_capability(handle.name(), cap)?;
-        if let Some(entry_id) = index.entry_id_by_rel_path(handle.name(), &rel_path) {
+        if let Some(entry_id) = index.entry_id_by_rel_path(handle.name(), &rel_path)? {
             return Ok(Some((handle, entry_id, rel_path)));
         }
         return Ok(None);
     }
     let mut matches: Vec<(&'a KbHandle, String)> = Vec::new();
     for h in scoped.authorized_handles(Capability::Read) {
-        if let Some(entry_id) = index.entry_id_by_rel_path(h.name(), &rel_path) {
+        if let Some(entry_id) = index.entry_id_by_rel_path(h.name(), &rel_path)? {
             matches.push((h, entry_id));
         }
     }
@@ -217,14 +217,12 @@ pub(crate) fn locate_indexed_entry(
     }
     if is_md_path_ref(id_or_path) {
         let rel_path = normalize_rel_path_ref(id_or_path);
-        let path_matches: Vec<EntryKey> = permitted_kbs
-            .iter()
-            .filter_map(|kb| {
-                index
-                    .entry_id_by_rel_path(kb, &rel_path)
-                    .map(|eid| EntryKey::new(kb.clone(), eid))
-            })
-            .collect();
+        let mut path_matches: Vec<EntryKey> = Vec::new();
+        for kb in &permitted_kbs {
+            if let Some(eid) = index.entry_id_by_rel_path(kb, &rel_path)? {
+                path_matches.push(EntryKey::new(kb.clone(), eid));
+            }
+        }
         if path_matches.len() == 1 {
             let EntryKey { kb, id: eid } = path_matches[0].clone();
             scoped.require_capability(&kb, cap)?;
@@ -246,11 +244,12 @@ pub(crate) fn locate_indexed_entry(
         }
     }
 
-    let matches: Vec<String> = permitted_kbs
-        .iter()
-        .filter(|kb| index.entry_exists(kb, id_or_path))
-        .cloned()
-        .collect();
+    let mut matches: Vec<String> = Vec::new();
+    for kb in &permitted_kbs {
+        if index.entry_exists(kb, id_or_path)? {
+            matches.push(kb.clone());
+        }
+    }
     match matches.len() {
         0 => {
             if let Some(pkb) = prefix_kb {
@@ -293,6 +292,8 @@ pub(crate) fn locate_indexed_entry(
     }
 }
 
+/// Returns the index error instead of `err` when the index cannot be read, since `err` may then be
+/// wrong too.
 fn with_hyphenated_id_hint(
     mut err: FesError,
     index: &SqliteIndex,
@@ -301,9 +302,13 @@ fn with_hyphenated_id_hint(
     split_tail: &str,
 ) -> FesError {
     let candidate = format!("{prefix_kb}-{split_tail}");
-    let found = kbs
-        .into_iter()
-        .any(|kb| index.entry_exists(kb.as_ref(), &candidate));
+    let mut found = false;
+    for kb in kbs {
+        match index.entry_exists(kb.as_ref(), &candidate) {
+            Ok(exists) => found |= exists,
+            Err(unread) => return unread,
+        }
+    }
     if found {
         let mut dym = err.did_you_mean().to_vec();
         if !dym.iter().any(|d| d == &candidate) {
@@ -330,7 +335,7 @@ fn ensure_indexed_kb_accessible(
                 let mut candidates: BTreeSet<String> =
                     scoped.read_scope().kbs().into_iter().collect();
                 for u in scoped.unreadable_kbs() {
-                    if index.has_indexed_kb(&u.kb) {
+                    if index.has_indexed_kb(&u.kb)? {
                         candidates.insert(u.kb);
                     }
                 }
@@ -356,7 +361,7 @@ fn resolve_single_indexed_kb(
 ) -> Result<EntryKey, FesError> {
     if is_md_path_ref(id_or_path) {
         let rel_path = normalize_rel_path_ref(id_or_path);
-        if let Some(eid) = index.entry_id_by_rel_path(kb, &rel_path) {
+        if let Some(eid) = index.entry_id_by_rel_path(kb, &rel_path)? {
             return verify_indexed_path_matches_primary(index, kb, &eid, &rel_path);
         }
     }
@@ -380,7 +385,7 @@ fn verify_indexed_path_matches_primary(
     entry_id: &str,
     rel_path: &str,
 ) -> Result<EntryKey, FesError> {
-    if index.entry_rel_path(kb, entry_id).as_deref() == Some(rel_path) {
+    if index.entry_rel_path(kb, entry_id)?.as_deref() == Some(rel_path) {
         return Ok(EntryKey::new(kb, entry_id));
     }
     Err(FesError::new(

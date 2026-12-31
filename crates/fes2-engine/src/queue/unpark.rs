@@ -83,7 +83,7 @@ pub fn exec_queue_unpark(
 
     // Capture the parked_awaiting value before clearing it so the answer record names the [ASK].
     let prior_awaiting =
-        parked_awaiting_value(index, locked.handle.name(), &locked.clean_id, &parked_field)
+        parked_awaiting_value(index, locked.handle.name(), &locked.clean_id, &parked_field)?
             .ok_or_else(|| nothing_asked_error(locked.handle.name(), &locked.clean_id))?;
 
     let outcome = exec_patch_locked(
@@ -147,9 +147,9 @@ fn parked_awaiting_value(
     kb: &str,
     id: &str,
     parked_field: &str,
-) -> Option<String> {
-    index
-        .get_entry_summary(kb, id)
+) -> Result<Option<String>, FesError> {
+    Ok(index
+        .get_entry_summary(kb, id)?
         .and_then(|s| {
             serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&s.fields_json).ok()
         })
@@ -159,5 +159,5 @@ fn parked_awaiting_value(
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
                 .map(str::to_owned)
-        })
+        }))
 }

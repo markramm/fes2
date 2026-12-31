@@ -166,7 +166,7 @@ fn edit_resolved_entry(
     let synced_files: usize = sync_counts.iter().map(|c| c.files_indexed).sum();
 
     let effective_id = session
-        .indexed_entry_id_for_path(&info.kb, &info.rel_path)
+        .indexed_entry_id_for_path(&info.kb, &info.rel_path)?
         .unwrap_or_else(|| info.id.clone());
     let effective_ref = format!("{}:{effective_id}", info.kb);
 

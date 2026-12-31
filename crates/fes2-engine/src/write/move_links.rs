@@ -15,6 +15,7 @@ use fes2_patch::{
     compute_blake3_hex, parse_entry_lenient, render_unified_diff, rewrite_links_for_moved_entry,
     MoveLinkSpec,
 };
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -91,7 +92,7 @@ pub(crate) fn plan_move_link_rewrites(
     let kb_name = target.handle.name();
     let new_id = compute_post_move_id(target.source_raw, target.old_id, target.new_rel);
     if !new_id.eq_ignore_ascii_case(target.old_id) {
-        if let Some(existing) = index.entry_exists_case_insensitive(kb_name, &new_id) {
+        if let Some(existing) = index.entry_exists_case_insensitive(kb_name, &new_id)? {
             return Err(FesError::new(
                 ErrorCode::DuplicateId,
                 format!(
@@ -102,7 +103,15 @@ pub(crate) fn plan_move_link_rewrites(
         }
     }
 
-    let resolves_to_moved = |link: &str| resolves_to_moved_file(index, target, link);
+    // The rewriter asks yes or no, so a failed lookup is kept here and ends the move below, before
+    // anything is written.
+    let unread: RefCell<Option<FesError>> = RefCell::new(None);
+    let resolves_to_moved = |link: &str| {
+        resolves_to_moved_file(index, target, link).unwrap_or_else(|err| {
+            unread.borrow_mut().get_or_insert(err);
+            false
+        })
+    };
     let file_exists = |rel: &str| kb_file_exists(target.handle, rel);
     let spec = MoveLinkSpec {
         moved_kb: kb_name,
@@ -110,7 +119,7 @@ pub(crate) fn plan_move_link_rewrites(
         new_id: &new_id,
         old_rel_path: target.old_rel,
         new_rel_path: target.new_rel,
-        link_by_id_only: new_path_is_not_a_link(index, kb_name, &new_id, target.new_rel),
+        link_by_id_only: new_path_is_not_a_link(index, kb_name, &new_id, target.new_rel)?,
         resolves_to_moved: &resolves_to_moved,
         file_exists: &file_exists,
     };
@@ -150,6 +159,10 @@ pub(crate) fn plan_move_link_rewrites(
         }
     }
 
+    if let Some(err) = unread.take() {
+        return Err(err);
+    }
+
     acc.warnings
         .extend(move_warnings(scoped, index, target, &new_id)?);
 
@@ -172,18 +185,25 @@ pub(crate) fn resolves_to_moved_file(
     index: &SqliteIndex,
     target: &MoveTargetCtx<'_>,
     link: &str,
-) -> bool {
+) -> Result<bool, FesError> {
     let kb = target.handle.name();
-    index.resolve_link_target(kb, link).as_deref() == Some(target.old_id)
-        && index.entry_rel_path(kb, target.old_id).as_deref() == Some(target.old_rel)
+    Ok(
+        index.resolve_link_target(kb, link)?.as_deref() == Some(target.old_id)
+            && index.entry_rel_path(kb, target.old_id)?.as_deref() == Some(target.old_rel),
+    )
 }
 
 /// Whether `[[new path]]` would not find the moved entry: an entry id wins over a path, and some
 /// characters end the link target.
-fn new_path_is_not_a_link(index: &SqliteIndex, kb: &str, new_id: &str, new_rel: &str) -> bool {
+fn new_path_is_not_a_link(
+    index: &SqliteIndex,
+    kb: &str,
+    new_id: &str,
+    new_rel: &str,
+) -> Result<bool, FesError> {
     let stem = strip_md_ext(new_rel);
-    stem != new_id
-        && (index.entry_exists(kb, stem) || stem.contains([':', '#', '^', '|', '[', ']', '`']))
+    Ok(stem != new_id
+        && (stem.contains([':', '#', '^', '|', '[', ']', '`']) || index.entry_exists(kb, stem)?))
 }
 
 fn scan_kb_for_rewrites(

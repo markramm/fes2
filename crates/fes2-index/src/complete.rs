@@ -6,7 +6,8 @@
 
 use crate::read_ops::escape_like_literal;
 use crate::schema::sql::SqliteIndex;
-use fes2_model::{ErrorCode, FesError};
+use crate::sql_read::all_rows;
+use fes2_model::FesError;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqlValue;
 
@@ -62,20 +63,13 @@ impl SqliteIndex {
         )));
         sql_params.push(SqlValue::Integer(i64::try_from(limit).unwrap_or(100)));
 
-        let mut stmt = self
-            .conn
-            .prepare(&sql)
-            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
-        let rows = stmt
-            .query_map(params_from_iter(sql_params), |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })
-            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
-        Ok(rows.filter_map(Result::ok).collect())
+        all_rows(&self.conn, &sql, params_from_iter(sql_params), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
     }
 
     /// Returns distinct indexed tags matching `prefix` across `kbs`.
@@ -106,14 +100,9 @@ impl SqliteIndex {
         )));
         sql_params.push(SqlValue::Integer(i64::try_from(limit).unwrap_or(100)));
 
-        let mut stmt = self
-            .conn
-            .prepare(&sql)
-            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
-        let rows = stmt
-            .query_map(params_from_iter(sql_params), |r| r.get::<_, String>(0))
-            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
-        Ok(rows.filter_map(Result::ok).collect())
+        all_rows(&self.conn, &sql, params_from_iter(sql_params), |r| {
+            r.get::<_, String>(0)
+        })
     }
 
     /// Returns distinct indexed `entry_type` values matching `prefix` across `kbs`.
@@ -143,13 +132,8 @@ impl SqliteIndex {
         )));
         sql_params.push(SqlValue::Integer(i64::try_from(limit).unwrap_or(100)));
 
-        let mut stmt = self
-            .conn
-            .prepare(&sql)
-            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
-        let rows = stmt
-            .query_map(params_from_iter(sql_params), |r| r.get::<_, String>(0))
-            .map_err(|e| FesError::new(ErrorCode::IndexError, e.to_string()))?;
-        Ok(rows.filter_map(Result::ok).collect())
+        all_rows(&self.conn, &sql, params_from_iter(sql_params), |r| {
+            r.get::<_, String>(0)
+        })
     }
 }

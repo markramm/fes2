@@ -24,13 +24,13 @@ pub(crate) fn lint_kb_topology(
             RelationTopology::Tree => {
                 let parent_dir = rel_spec.parent.unwrap_or(TreeParent::Dst);
                 let edges = list_relation_edges_in_scope(index, scope, rel_name)?;
-                check_tree_degree(kb, rel_name, parent_dir, &edges, index, findings);
+                check_tree_degree(kb, rel_name, parent_dir, &edges, index, findings)?;
                 let cycles = find_edge_cycles(&edges);
-                emit_cycle_findings(kb, rel_name, "tree", &cycles, index, findings);
+                emit_cycle_findings(kb, rel_name, "tree", &cycles, index, findings)?;
             }
             RelationTopology::Dag => {
                 let cycles = find_relation_cycles(index, scope, rel_name)?;
-                emit_cycle_findings(kb, rel_name, "dag", &cycles, index, findings);
+                emit_cycle_findings(kb, rel_name, "dag", &cycles, index, findings)?;
             }
             RelationTopology::Network | RelationTopology::Symmetric => {}
         }
@@ -45,7 +45,7 @@ fn check_tree_degree(
     edges: &[ScopedEdge],
     index: &SqliteIndex,
     findings: &mut Vec<LintFinding>,
-) {
+) -> Result<(), FesError> {
     match parent_dir {
         TreeParent::Dst => {
             let mut by_child: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
@@ -60,7 +60,7 @@ fn check_tree_degree(
             for (child_id, parents) in by_child {
                 if parents.len() > 1 {
                     let list: Vec<String> = parents.into_iter().collect();
-                    let rel_path = index.entry_rel_path(kb, child_id).unwrap_or_default();
+                    let rel_path = index.entry_rel_path(kb, child_id)?.unwrap_or_default();
                     findings.push(LintFinding::new(
                         kb,
                         Some(child_id.to_owned()),
@@ -89,7 +89,7 @@ fn check_tree_degree(
             for (child_id, parents) in by_child {
                 if parents.len() > 1 {
                     let list: Vec<String> = parents.into_iter().collect();
-                    let rel_path = index.entry_rel_path(kb, child_id).unwrap_or_default();
+                    let rel_path = index.entry_rel_path(kb, child_id)?.unwrap_or_default();
                     findings.push(LintFinding::new(
                         kb,
                         Some(child_id.to_owned()),
@@ -106,6 +106,7 @@ fn check_tree_degree(
             }
         }
     }
+    Ok(())
 }
 
 fn emit_cycle_findings(
@@ -115,7 +116,7 @@ fn emit_cycle_findings(
     cycles: &[Vec<EntryKey>],
     index: &SqliteIndex,
     findings: &mut Vec<LintFinding>,
-) {
+) -> Result<(), FesError> {
     for scc in cycles {
         let members: Vec<String> = scc
             .iter()
@@ -130,7 +131,7 @@ fn emit_cycle_findings(
             if node_kb != kb {
                 continue;
             }
-            let rel_path = index.entry_rel_path(kb, node_id).unwrap_or_default();
+            let rel_path = index.entry_rel_path(kb, node_id)?.unwrap_or_default();
             findings.push(LintFinding::new(
                 kb,
                 Some(node_id.clone()),
@@ -143,4 +144,5 @@ fn emit_cycle_findings(
             ));
         }
     }
+    Ok(())
 }

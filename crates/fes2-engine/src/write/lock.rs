@@ -69,6 +69,7 @@ pub(crate) fn acquire_locked_entry_target_expected<'a>(
     };
     let guard = KbWriteLock::acquire(handle)?;
     reconcile_pending_deletes_locked(handle)?;
+    // Only refines a "not found" below; the lookup after the sync reports an index it cannot read.
     let prior_rel_path = locate_entry(scoped, index, locate_kb, raw_id, cap)
         .ok()
         .map(|(_, _, p)| p);
@@ -150,16 +151,20 @@ pub(crate) fn resolve_locked_write_through_path(
     reconcile_pending_deletes_locked(handle)?;
     index.sync_kb(&handle.as_disk_source())?;
     let kb = handle.name();
-    let rel_path = preferred_rel_path
-        .filter(|p| index.entry_id_by_rel_path(kb, p).as_deref() == Some(clean_id))
-        .map(str::to_owned)
-        .or_else(|| index.entry_rel_path(kb, clean_id))
-        .ok_or_else(|| {
-            FesError::new(
-                ErrorCode::NotFound,
-                format!("entry '{kb}:{clean_id}' not found in index"),
-            )
-        })?;
+    let preferred = match preferred_rel_path {
+        Some(p) if index.entry_id_by_rel_path(kb, p)?.as_deref() == Some(clean_id) => Some(p),
+        _ => None,
+    };
+    let found = match preferred {
+        Some(p) => Some(p.to_owned()),
+        None => index.entry_rel_path(kb, clean_id)?,
+    };
+    let rel_path = found.ok_or_else(|| {
+        FesError::new(
+            ErrorCode::NotFound,
+            format!("entry '{kb}:{clean_id}' not found in index"),
+        )
+    })?;
     let abs_path = resolve_contained_md_path(handle, &rel_path, context_label)?;
     Ok((rel_path, abs_path))
 }

@@ -11,7 +11,7 @@ use crate::queue::durable::{
 };
 use crate::queue::gates::ClaimableEntryInfo;
 use crate::queue::readiness::{
-    blocker_is_settled, dep_is_settled_or_absent, is_item_ready, missing_board_gates,
+    blocker_is_settled, dep_is_settled_or_absent, missing_board_gates, ready_items,
 };
 use crate::queue::rules::extract_blocked_by;
 use crate::queue::rules::{
@@ -21,7 +21,7 @@ use crate::queue::rules::{
 use crate::queue::slots::{claimable_slots_for, ClaimableSlots};
 use crate::read::locate_entry;
 use chrono::{DateTime, NaiveDate, Utc};
-use fes2_index::SqliteIndex;
+use fes2_index::{IndexedEntrySummary, SqliteIndex};
 use fes2_model::{
     is_default_settled_status, split_entry_ref, Capability, EntryKey, ErrorCode, FesError,
     MetaKind, QueueAskItem, QueueAsksOutcome, QueueAsksRequest, QueueCheckReadyOutcome,
@@ -39,7 +39,7 @@ pub fn exec_queue_check_ready(
     let (handle, clean_id, _) =
         locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Read)?;
     let summary = index
-        .get_entry_summary(handle.name(), &clean_id)
+        .get_entry_summary(handle.name(), &clean_id)?
         .ok_or_else(|| {
             FesError::new(
                 ErrorCode::NotFound,
@@ -90,7 +90,7 @@ pub fn exec_queue_check_ready(
     };
 
     let collected = collect_queue(scoped, index, None)?;
-    Ok(diagnose_claimable_readiness(
+    diagnose_claimable_readiness(
         scoped,
         index,
         &collected,
@@ -104,7 +104,7 @@ pub fn exec_queue_check_ready(
             active_lease,
             lease_ttl_remaining_secs,
         },
-    ))
+    )
 }
 
 struct CheckReadyTarget<'a> {
@@ -142,14 +142,14 @@ fn collect_check_ready_blockers(
     collected: &CollectedQueue,
     target: &CheckReadyTarget<'_>,
     reasons: &mut Vec<String>,
-) -> (Vec<String>, Vec<String>) {
+) -> Result<(Vec<String>, Vec<String>), FesError> {
     let kb = target.handle.name();
     let slots = target.slots;
     let mut unresolved_blocked_by = Vec::new();
     for raw in extract_blocked_by(target.fields, &slots.blocked_by_field) {
         let (kb_opt, bid) = split_entry_ref(&raw);
         let bkb = kb_opt.unwrap_or(kb);
-        if !blocker_is_settled(scoped, index, collected, bkb, bid) {
+        if !blocker_is_settled(scoped, index, collected, bkb, bid)? {
             if slots.exclusions.exclude_blocked {
                 reasons.push(format!("unresolved blocked_by '{raw}'"));
             }
@@ -160,14 +160,14 @@ fn collect_check_ready_blockers(
     for raw in extract_blocked_by(target.fields, "depends_on") {
         let (kb_opt, did) = split_entry_ref(&raw);
         let dkb = kb_opt.unwrap_or(kb);
-        if !dep_is_settled_or_absent(scoped, index, collected, dkb, did) {
+        if !dep_is_settled_or_absent(scoped, index, collected, dkb, did)? {
             if slots.exclusions.exclude_blocked {
                 reasons.push(format!("unresolved depends_on '{raw}'"));
             }
             unresolved_depends_on.push(raw);
         }
     }
-    (unresolved_blocked_by, unresolved_depends_on)
+    Ok((unresolved_blocked_by, unresolved_depends_on))
 }
 
 fn diagnose_claimable_readiness(
@@ -175,7 +175,7 @@ fn diagnose_claimable_readiness(
     index: &SqliteIndex,
     collected: &CollectedQueue,
     target: &CheckReadyTarget<'_>,
-) -> QueueCheckReadyOutcome {
+) -> Result<QueueCheckReadyOutcome, FesError> {
     let kb = target.handle.name();
     let id = target.id;
     let fields = target.fields;
@@ -238,7 +238,7 @@ fn diagnose_claimable_readiness(
     ));
 
     let (unresolved_blocked_by, unresolved_depends_on) =
-        collect_check_ready_blockers(scoped, index, collected, target, &mut reasons);
+        collect_check_ready_blockers(scoped, index, collected, target, &mut reasons)?;
 
     if slots
         .ready_gates
@@ -248,13 +248,13 @@ fn diagnose_claimable_readiness(
     {
         missing_gates.push("no_unresolved_blockers".to_owned());
     }
-    for gate in missing_board_gates(scoped, index, kb, id, &slots.ready_gates) {
+    for gate in missing_board_gates(scoped, index, kb, id, &slots.ready_gates)? {
         reasons.push(format!("missing ready gate '{gate}'"));
         missing_gates.push(gate);
     }
 
     let ready = reasons.is_empty() && missing_gates.is_empty();
-    QueueCheckReadyOutcome {
+    Ok(QueueCheckReadyOutcome {
         library: scoped.library_name().to_owned(),
         entry_ref: format!("{kb}:{id}"),
         kb: kb.to_owned(),
@@ -272,7 +272,7 @@ fn diagnose_claimable_readiness(
         parked_awaiting,
         retest_after,
         reasons,
-    }
+    })
 }
 
 pub fn exec_queue_review_queue(
@@ -310,12 +310,9 @@ pub fn exec_queue_oldest(
 ) -> Result<QueueOldestOutcome, FesError> {
     let collected = collect_queue(scoped, index, req.kb.as_deref())?;
     let mut ranked: Vec<(i128, QueueOldestItem)> = Vec::new();
-    for item in &collected.items {
-        if !is_item_ready(item, &collected, scoped, index, false) {
-            continue;
-        }
+    for item in ready_items(&collected, scoped, index, false)? {
         let fields = index
-            .get_entry_summary(&item.kb, &item.id)
+            .get_entry_summary(&item.kb, &item.id)?
             .and_then(|s| {
                 serde_json::from_str::<serde_json::Map<String, Value>>(&s.fields_json).ok()
             })
@@ -324,7 +321,7 @@ pub fn exec_queue_oldest(
             .iter()
             .find_map(|k| scalar_str(&fields, k))
             .map(str::to_owned);
-        let mtime_ns = index.entry_mtime_ns(&item.kb, &item.id).unwrap_or(0);
+        let mtime_ns = index.entry_mtime_ns(&item.kb, &item.id)?.unwrap_or(0);
         let age_ns = created_at
             .as_deref()
             .and_then(parse_timestamp_or_date_ns)
@@ -379,7 +376,7 @@ pub fn exec_queue_retest_due(
             continue;
         }
         let fields = index
-            .get_entry_summary(&item.kb, &item.id)
+            .get_entry_summary(&item.kb, &item.id)?
             .and_then(|s| {
                 serde_json::from_str::<serde_json::Map<String, Value>>(&s.fields_json).ok()
             })
@@ -432,7 +429,10 @@ pub fn exec_queue_asks(
     for handle in handles {
         for (eid, etype, _) in index.list_kb_entries_with_paths(handle.name())? {
             let claim = durable_claims.get(&EntryKey::new(handle.name(), eid.clone()));
-            if let Some(item) = extract_ask_item(handle, index, &eid, &etype, req, claim) {
+            let Some(summary) = index.get_entry_summary(handle.name(), &eid)? else {
+                continue;
+            };
+            if let Some(item) = extract_ask_item(handle, summary, &etype, req, claim) {
                 items.push(item);
             }
         }
@@ -451,13 +451,11 @@ pub fn exec_queue_asks(
 
 fn extract_ask_item(
     handle: &crate::library::KbHandle,
-    index: &SqliteIndex,
-    eid: &str,
+    summary: IndexedEntrySummary,
     etype: &str,
     req: &QueueAsksRequest,
     indexed_claim: Option<&fes2_index::IndexedDurableClaim>,
 ) -> Option<QueueAskItem> {
-    let summary = index.get_entry_summary(handle.name(), eid)?;
     let fields: serde_json::Map<String, Value> =
         serde_json::from_str(&summary.fields_json).unwrap_or_default();
     let tspec = handle.schema().get_type_spec(etype);
@@ -529,9 +527,9 @@ fn extract_ask_item(
         .map_or("priority", |s| s.priority_field.as_str());
     let rank_field = slots.as_ref().map_or("rank", |s| s.rank_field.as_str());
     Some(QueueAskItem {
-        entry_ref: format!("{}:{eid}", handle.name()),
+        entry_ref: format!("{}:{}", handle.name(), summary.id),
         kb: handle.name().to_owned(),
-        id: eid.to_owned(),
+        id: summary.id,
         title: summary.title,
         entry_type: etype.to_owned(),
         status,

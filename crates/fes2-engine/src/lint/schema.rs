@@ -7,7 +7,7 @@ use crate::validate::{
     is_format1_links_field, validate_entry_fields_for_lint, LintValidationContext,
 };
 use fes2_model::{
-    split_entry_ref, LintFinding, LintSeverity, UNIVERSAL_OPTIONAL_FIELDS,
+    split_entry_ref, ErrorCode, FesError, LintFinding, LintSeverity, UNIVERSAL_OPTIONAL_FIELDS,
     UNIVERSAL_REQUIRED_FIELDS,
 };
 use fes2_patch::ParsedEntry;
@@ -153,12 +153,15 @@ pub(crate) fn lint_entry_schema_and_links(
     parsed: &ParsedEntry,
     undeclared: &mut UndeclaredFields,
     findings: &mut Vec<LintFinding>,
-) {
+) -> Result<(), FesError> {
     let handle = vctx.handle;
     let schema = handle.schema();
 
     if let Some(tspec) = schema.get_type_spec(etype) {
         if let Err(err) = validate_entry_fields_for_lint(vctx, etype, &parsed.fields) {
+            if err.code == ErrorCode::IndexError {
+                return Err(err);
+            }
             findings.push(LintFinding::new(
                 handle.name(),
                 Some(id.to_owned()),
@@ -223,6 +226,7 @@ pub(crate) fn lint_entry_schema_and_links(
         }
         lint_format1_links_shape(handle.name(), id, rel_path, parsed, findings);
     }
+    Ok(())
 }
 
 fn push_links_warning(

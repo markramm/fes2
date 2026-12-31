@@ -363,7 +363,7 @@ fn lint_single_kb(
             &parsed,
             &mut undeclared,
             findings,
-        );
+        )?;
 
         if let Some(tspec) = handle.schema().get_type_spec(&etype) {
             if tspec.enforce_path {
@@ -388,8 +388,8 @@ fn lint_single_kb(
                 &rel_path,
                 tspec,
                 &parsed,
-            ));
-            lint_unclearable_blockers(vctx, (&id, &rel_path), tspec, &parsed, findings);
+            )?);
+            lint_unclearable_blockers(vctx, (&id, &rel_path), tspec, &parsed, findings)?;
         }
 
         let direct_status = parsed
@@ -426,14 +426,14 @@ fn check_links_and_epistemic(
     outgoing.retain(|(rel, _, _)| rel != MARKDOWN_LINK);
     for (rel, dst_kb, dst_id) in outgoing {
         if scope.contains(&dst_kb) {
-            if index.resolve_link_target(&dst_kb, &dst_id).is_none() {
+            if index.resolve_link_target(&dst_kb, &dst_id)?.is_none() {
                 findings.push(classify_broken_link(
                     handle,
                     index,
                     scope,
                     parsed,
                     (id, rel_path, &rel, &dst_kb, &dst_id),
-                ));
+                )?);
             }
         } else {
             let mut finding = LintFinding::new(
@@ -447,7 +447,7 @@ fn check_links_and_epistemic(
                 ),
             );
             let candidate = format!("{dst_kb}-{dst_id}");
-            if index.entry_exists(handle.name(), &candidate) {
+            if index.entry_exists(handle.name(), &candidate)? {
                 finding.hint = Some(format!("did you mean `{candidate}`?"));
             }
             findings.push(finding);

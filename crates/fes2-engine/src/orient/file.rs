@@ -433,7 +433,7 @@ fn build_file_hit(
     };
 
     let entry_id = EntryId::of_entry(&parsed.fields, rel_path);
-    let is_indexed = index.entry_rel_path(handle.name(), &entry_id).as_deref() == Some(rel_path);
+    let is_indexed = index.entry_rel_path(handle.name(), &entry_id)?.as_deref() == Some(rel_path);
     let entry_ref = if is_indexed {
         format!("{}:{entry_id}", handle.name())
     } else {
@@ -450,8 +450,7 @@ fn build_file_hit(
         "file".to_owned()
     };
     let epistemic_state = if is_indexed {
-        compute_epistemic_summary(index, handle.name(), &entry_id, scope)
-            .map_or(EpistemicState::Unverified, |ep| ep.state)
+        compute_epistemic_summary(index, handle.name(), &entry_id, scope)?.state
     } else {
         EpistemicState::Unverified
     };
