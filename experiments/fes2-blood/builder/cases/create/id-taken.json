@@ -1,0 +1,54 @@
+{
+  "rule": [
+    "C5",
+    "I5"
+  ],
+  "basis": "documented",
+  "why": "An id is never reused, whatever its letter case.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ],
+    "m.md": [
+      "---",
+      "id: Mixed",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "create",
+        "--title",
+        "New",
+        "--id",
+        "a"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "DUPLICATE_ID"
+      }
+    },
+    {
+      "run": [
+        "create",
+        "--title",
+        "New",
+        "--id",
+        "mixed"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "DUPLICATE_ID"
+      }
+    }
+  ]
+}

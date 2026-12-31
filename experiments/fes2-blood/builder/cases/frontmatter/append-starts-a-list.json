@@ -1,0 +1,63 @@
+{
+  "rule": [
+    "P8"
+  ],
+  "basis": "documented",
+  "why": "Appending to a missing or empty key makes a list.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "tags:",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append",
+        "refs=one"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "tags:",
+          "refs:",
+          "  - one",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append",
+        "tags=t"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "tags:",
+          "  - t",
+          "refs:",
+          "  - one",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

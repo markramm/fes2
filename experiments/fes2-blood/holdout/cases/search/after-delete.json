@@ -1,0 +1,73 @@
+{
+  "rule": [
+    "S6"
+  ],
+  "basis": "documented",
+  "why": "A deleted entry is not found.",
+  "files": {
+    "p.md": [
+      "---",
+      "id: p",
+      "title: Port plan",
+      "type: note",
+      "status: a",
+      "due: 2026-03-01",
+      "count: 2",
+      "---",
+      "Dredging the harbor channel."
+    ],
+    "q.md": [
+      "---",
+      "id: q",
+      "title: Lights",
+      "type: note",
+      "status: b",
+      "due: 2026-11-15",
+      "count: 12",
+      "---",
+      "Harbor lights and channel markers."
+    ],
+    "z.md": [
+      "---",
+      "id: z",
+      "title: Config",
+      "type: note",
+      "---",
+      "```",
+      "harbor_mode = 1",
+      "```"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "delete",
+        "p",
+        "--force"
+      ],
+      "files": {
+        "p.md": null
+      },
+      "records": {
+        "p.jsonl": [
+          {
+            "verdict": "deleted"
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "query",
+        "dredging"
+      ],
+      "out": {
+        "total": 0,
+        "hits": {
+          "$ids": []
+        },
+        "match_verdict": "none"
+      }
+    }
+  ]
+}

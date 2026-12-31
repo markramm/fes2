@@ -1,0 +1,23 @@
+{
+  "rule": [
+    "H2"
+  ],
+  "basis": "observed",
+  "why": "With no frontmatter the frontmatter hash is the hash of nothing.",
+  "files": {
+    "p.md": "text\n"
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "p"
+      ],
+      "out": {
+        "content_hash": "blake3:42173aaf951b10db722cc40c3bcd55cdb4b9ae148114a9e115cb74d18e7bb8c3",
+        "body_hash": "blake3:42173aaf951b10db722cc40c3bcd55cdb4b9ae148114a9e115cb74d18e7bb8c3",
+        "frontmatter_hash": "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+      }
+    }
+  ]
+}

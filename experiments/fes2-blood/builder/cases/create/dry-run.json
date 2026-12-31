@@ -1,0 +1,24 @@
+{
+  "rule": [
+    "L4"
+  ],
+  "basis": "documented",
+  "why": "A dry run shows the file and makes none.",
+  "steps": [
+    {
+      "run": [
+        "create",
+        "--title",
+        "T",
+        "--dry-run"
+      ],
+      "out": {
+        "dry_run": true,
+        "id": "t",
+        "diff": {
+          "$re": "(?m)^\\+title: T$"
+        }
+      }
+    }
+  ]
+}

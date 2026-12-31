@@ -1,0 +1,72 @@
+{
+  "rule": [
+    "B1",
+    "B2"
+  ],
+  "basis": "documented",
+  "why": "The section runs to the next heading of the same or a higher level, sub-headings included.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "# Top",
+      "",
+      "Intro",
+      "",
+      "## Notes",
+      "",
+      "old text",
+      "",
+      "### Sub",
+      "",
+      "deep",
+      "",
+      "## Next",
+      "",
+      "last"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-section",
+        "Notes",
+        "--content",
+        "new\n\ntext",
+        "--force"
+      ],
+      "out": {
+        "changed_layers": [
+          "body"
+        ]
+      },
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "# Top",
+          "",
+          "Intro",
+          "",
+          "## Notes",
+          "",
+          "new",
+          "",
+          "text",
+          "",
+          "## Next",
+          "",
+          "last"
+        ]
+      }
+    }
+  ]
+}

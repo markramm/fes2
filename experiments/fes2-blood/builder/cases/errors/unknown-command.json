@@ -1,0 +1,20 @@
+{
+  "rule": [
+    "E2",
+    "E3"
+  ],
+  "basis": "documented",
+  "why": "A command that does not exist is a usage error, not a crash.",
+  "steps": [
+    {
+      "run": [
+        "frobnicate"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT",
+        "retryable": false
+      }
+    }
+  ]
+}

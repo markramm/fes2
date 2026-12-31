@@ -1,0 +1,52 @@
+{
+  "rule": [
+    "P4"
+  ],
+  "basis": "format",
+  "why": "A new key goes after the last value, before comments that end the frontmatter.",
+  "files": {
+    "a.md": [
+      "---",
+      "# leading comment",
+      "id: a",
+      "title: 'A'   # keep this",
+      "type:   note",
+      "",
+      "status: \"old\" # why",
+      "tags: [x,  y]",
+      "# trailing comment",
+      "---",
+      "",
+      "Body  ",
+      "no newline fix"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "count=3"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "# leading comment",
+          "id: a",
+          "title: 'A'   # keep this",
+          "type:   note",
+          "",
+          "status: \"old\" # why",
+          "tags: [x,  y]",
+          "count: 3",
+          "# trailing comment",
+          "---",
+          "",
+          "Body  ",
+          "no newline fix"
+        ]
+      }
+    }
+  ]
+}

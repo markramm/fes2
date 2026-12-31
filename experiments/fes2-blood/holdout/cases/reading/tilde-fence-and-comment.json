@@ -1,0 +1,43 @@
+{
+  "rule": [
+    "R6",
+    "B1"
+  ],
+  "basis": "documented",
+  "why": "Headings inside `~~~` fences and HTML comments are not headings.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "~~~",
+      "# no",
+      "~~~",
+      "<!--",
+      "# no",
+      "-->",
+      "",
+      "# Real"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "out": {
+        "spans": [
+          {
+            "kind": "heading",
+            "selector": "real",
+            "start_line": 13,
+            "end_line": 13
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "rule": [
+    "G3"
+  ],
+  "basis": "documented",
+  "why": "Replacing text needs a hash or `--force`; adding text does not.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "## N",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-body",
+        "--content",
+        "y"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-section",
+        "N",
+        "--content",
+        "y"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "run": [
+        "delete",
+        "a"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "save": {
+        "all": "content_hash",
+        "front": "frontmatter_hash",
+        "body": "body_hash"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-body",
+        "--content",
+        "y",
+        "--expect-body-hash",
+        "${body}"
+      ],
+      "files": {
+        "a.md": "---\nid: a\ntitle: A\ntype: note\n---\ny"
+      }
+    }
+  ]
+}

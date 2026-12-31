@@ -1,0 +1,51 @@
+{
+  "rule": [
+    "B5"
+  ],
+  "basis": "documented",
+  "why": "The new body is written as given; the frontmatter bytes do not move.",
+  "files": {
+    "a.md": [
+      "---",
+      "id:   a",
+      "title: A",
+      "type: note",
+      "---",
+      "",
+      "Old"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-body",
+        "-",
+        "--force"
+      ],
+      "stdin": "  New\n\n\nend",
+      "out": {
+        "changed_layers": [
+          "body"
+        ]
+      },
+      "files": {
+        "a.md": "---\nid:   a\ntitle: A\ntype: note\n---\n  New\n\n\nend"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-body",
+        "--content",
+        "Z",
+        "--force"
+      ],
+      "files": {
+        "a.md": "---\nid:   a\ntitle: A\ntype: note\n---\nZ"
+      }
+    }
+  ]
+}

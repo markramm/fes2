@@ -1,0 +1,51 @@
+{
+  "rule": [
+    "C4"
+  ],
+  "basis": "documented",
+  "why": "Declared defaults are written; a missing required field is refused.",
+  "steps": [
+    {
+      "run": [
+        "create",
+        "-t",
+        "report",
+        "--title",
+        "R",
+        "-f",
+        "region=north"
+      ],
+      "files": {
+        "r.md": [
+          "---",
+          "id: r",
+          "title: R",
+          "type: report",
+          "kind: draft",
+          "region: north",
+          "---",
+          "",
+          "# R"
+        ]
+      }
+    },
+    {
+      "run": [
+        "create",
+        "-t",
+        "report",
+        "--title",
+        "R2"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED",
+        "violations": [
+          {
+            "field": "region"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "rule": [
+    "S1",
+    "S2"
+  ],
+  "basis": "documented",
+  "why": "Several words mean all of them.",
+  "files": {
+    "bonds.md": [
+      "---",
+      "id: bonds",
+      "title: Bond issue",
+      "type: note",
+      "status: open",
+      "count: 3",
+      "tags:",
+      "  - money",
+      "  - city",
+      "---",
+      "Revenue bonds pay for the bridge."
+    ],
+    "bridge.md": [
+      "---",
+      "id: bridge",
+      "title: Bridge works",
+      "type: note",
+      "status: done",
+      "count: 10",
+      "tags:",
+      "  - city",
+      "---",
+      "The bridge was running late. Café nearby."
+    ],
+    "school.md": [
+      "---",
+      "id: school",
+      "title: School roof",
+      "type: note",
+      "status: open",
+      "count: 7",
+      "---",
+      "A new roof for the school."
+    ],
+    "r.md": [
+      "---",
+      "id: r",
+      "title: North",
+      "type: report",
+      "region: north",
+      "---",
+      "Bridge report."
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "query",
+        "revenue bridge"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "bonds"
+          ]
+        },
+        "match_verdict": "strong"
+      }
+    },
+    {
+      "run": [
+        "query",
+        "bridge"
+      ],
+      "out": {
+        "total": 3,
+        "hits": {
+          "$ids": [
+            "bonds",
+            "bridge",
+            "r"
+          ]
+        }
+      }
+    }
+  ]
+}

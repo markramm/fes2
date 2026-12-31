@@ -1,0 +1,56 @@
+{
+  "rule": [
+    "R6"
+  ],
+  "basis": "documented",
+  "why": "Headings and marked blocks are listed with their lines; code fences hide both.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "# Top",
+      "",
+      "Line one",
+      "line two ^p1",
+      "",
+      "```",
+      "# not a heading",
+      "text ^p2",
+      "```",
+      "## Next: part!"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "out": {
+        "spans": [
+          {
+            "kind": "heading",
+            "selector": "top",
+            "start_line": 6,
+            "end_line": 15
+          },
+          {
+            "kind": "heading",
+            "selector": "next-part",
+            "start_line": 15,
+            "end_line": 15
+          },
+          {
+            "kind": "block",
+            "selector": "^p1",
+            "start_line": 8,
+            "end_line": 9
+          }
+        ]
+      }
+    }
+  ]
+}

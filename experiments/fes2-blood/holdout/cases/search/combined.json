@@ -1,0 +1,120 @@
+{
+  "rule": [
+    "S1",
+    "S4"
+  ],
+  "basis": "documented",
+  "why": "Text with filters.",
+  "files": {
+    "p.md": [
+      "---",
+      "id: p",
+      "title: Port plan",
+      "type: note",
+      "status: a",
+      "due: 2026-03-01",
+      "count: 2",
+      "---",
+      "Dredging the harbor channel."
+    ],
+    "q.md": [
+      "---",
+      "id: q",
+      "title: Lights",
+      "type: note",
+      "status: b",
+      "due: 2026-11-15",
+      "count: 12",
+      "---",
+      "Harbor lights and channel markers."
+    ],
+    "z.md": [
+      "---",
+      "id: z",
+      "title: Config",
+      "type: note",
+      "---",
+      "```",
+      "harbor_mode = 1",
+      "```"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "query",
+        "harbor channel",
+        "--where",
+        "count>5"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "q"
+          ]
+        },
+        "match_verdict": "strong"
+      }
+    },
+    {
+      "run": [
+        "query",
+        "harb*"
+      ],
+      "out": {
+        "total": 3,
+        "hits": {
+          "$ids": [
+            "p",
+            "q",
+            "z"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "\"harbor channel\""
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "p"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "--where",
+        "due>=2026-04-01"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "q"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "query",
+        "(lights OR dredging) NOT markers"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "p"
+          ]
+        }
+      }
+    }
+  ]
+}

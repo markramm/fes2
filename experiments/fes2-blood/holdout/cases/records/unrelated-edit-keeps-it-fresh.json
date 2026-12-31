@@ -1,0 +1,85 @@
+{
+  "rule": [
+    "M4"
+  ],
+  "basis": "documented",
+  "why": "An edit elsewhere in the entry does not touch the check.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "## N",
+      "one",
+      "",
+      "### S",
+      "two",
+      "",
+      "## M",
+      "m"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "#n",
+        "--source-tier",
+        "1B",
+        "--source",
+        "doc",
+        "--author",
+        "w",
+        "--note",
+        "n"
+      ],
+      "records": {
+        "a.jsonl": [
+          {
+            "value_hash": "sha256:930a280d57be158acfd153b91221df04b5f4dd4b56b423d796c4f644ac2fd44c"
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append-section",
+        "M",
+        "--content",
+        "more",
+        "--set",
+        "status=x"
+      ],
+      "out": {
+        "epistemic_state": "verified"
+      },
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "status: x",
+          "---",
+          "## N",
+          "one",
+          "",
+          "### S",
+          "two",
+          "",
+          "## M",
+          "m",
+          "more",
+          ""
+        ]
+      }
+    }
+  ]
+}

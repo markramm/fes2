@@ -1,0 +1,62 @@
+{
+  "rule": [
+    "V2"
+  ],
+  "basis": "documented",
+  "why": "Only the fields a patch touches are checked, so an old file can be repaired step by step.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "count: many",
+      "stray: 1",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=x"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "count: many",
+          "stray: 1",
+          "status: x",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--unset",
+        "stray"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "count: many",
+          "status: x",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

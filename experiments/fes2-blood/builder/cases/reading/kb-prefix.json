@@ -1,0 +1,43 @@
+{
+  "rule": [
+    "I6"
+  ],
+  "basis": "documented",
+  "why": "`k:a` names entry `a` in KB `k`; an unknown KB is its own error.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "k:a"
+      ],
+      "out": {
+        "kb": "k",
+        "id": "a",
+        "entry_ref": "k:a"
+      }
+    },
+    {
+      "run": [
+        "get",
+        "zz:a"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "KB_NOT_FOUND",
+        "candidate_kbs": [
+          "k"
+        ]
+      }
+    }
+  ]
+}

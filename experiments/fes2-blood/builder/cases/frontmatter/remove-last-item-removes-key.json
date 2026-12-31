@@ -1,0 +1,41 @@
+{
+  "rule": [
+    "P9"
+  ],
+  "basis": "observed",
+  "why": "A list emptied by a removal leaves no empty key behind.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "tags:",
+      "  - t",
+      "status: s",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--remove",
+        "tags=t"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "status: s",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

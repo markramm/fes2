@@ -1,0 +1,39 @@
+{
+  "rule": [
+    "P5"
+  ],
+  "basis": "observed",
+  "why": "`1.0` and `1` are different values, so the new spelling is written.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "count: 1.0",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "count=1"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "count: 1",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

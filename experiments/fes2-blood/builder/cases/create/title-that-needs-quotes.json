@@ -1,0 +1,31 @@
+{
+  "rule": [
+    "C2",
+    "P10"
+  ],
+  "basis": "documented",
+  "why": "The title is quoted where YAML needs it and plain in the heading.",
+  "steps": [
+    {
+      "run": [
+        "create",
+        "--title",
+        "A: b"
+      ],
+      "out": {
+        "id": "a-b"
+      },
+      "files": {
+        "a-b.md": [
+          "---",
+          "id: a-b",
+          "title: \"A: b\"",
+          "type: note",
+          "---",
+          "",
+          "# A: b"
+        ]
+      }
+    }
+  ]
+}

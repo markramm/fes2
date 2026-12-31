@@ -1,0 +1,73 @@
+{
+  "rule": [
+    "B1"
+  ],
+  "basis": "format",
+  "why": "A `#` line inside a code fence is not a heading and does not end a section.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "## Notes",
+      "",
+      "```sh",
+      "## Fake",
+      "# also fake",
+      "```",
+      "",
+      "## Next",
+      "",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append-section",
+        "Notes",
+        "--content",
+        "more"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "## Notes",
+          "",
+          "```sh",
+          "## Fake",
+          "# also fake",
+          "```",
+          "more",
+          "",
+          "## Next",
+          "",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-section",
+        "Fake",
+        "--content",
+        "x",
+        "--force"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND"
+      }
+    }
+  ]
+}

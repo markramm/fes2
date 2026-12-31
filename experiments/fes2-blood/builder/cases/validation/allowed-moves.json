@@ -1,0 +1,63 @@
+{
+  "rule": [
+    "V4"
+  ],
+  "basis": "documented",
+  "why": "A status moves only along the declared steps.",
+  "files": {
+    "t.md": [
+      "---",
+      "id: t",
+      "title: A",
+      "type: task",
+      "status: proposed",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "t",
+        "--set",
+        "status=done"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "TRANSITION_DENIED"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "t",
+        "--set",
+        "status=accepted"
+      ],
+      "files": {
+        "t.md": [
+          "---",
+          "id: t",
+          "title: A",
+          "type: task",
+          "status: accepted",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "t",
+        "--set",
+        "status=nonsense"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED"
+      }
+    }
+  ]
+}

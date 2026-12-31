@@ -1,0 +1,42 @@
+{
+  "rule": [
+    "P8"
+  ],
+  "basis": "observed",
+  "why": "A `[a, b]` list becomes one item per line when it grows.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "tags: [t, u]",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append",
+        "tags=v"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "tags:",
+          "  - t",
+          "  - u",
+          "  - v",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

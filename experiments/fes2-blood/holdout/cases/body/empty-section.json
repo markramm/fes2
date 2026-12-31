@@ -1,0 +1,50 @@
+{
+  "rule": [
+    "B2"
+  ],
+  "basis": "documented",
+  "why": "Replacing a section with nothing leaves the heading.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "## N",
+      "",
+      "old",
+      "",
+      "## M",
+      "",
+      "m"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-section",
+        "N",
+        "--content",
+        "",
+        "--force"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "## N",
+          "",
+          "## M",
+          "",
+          "m"
+        ]
+      }
+    }
+  ]
+}

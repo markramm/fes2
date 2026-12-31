@@ -1,0 +1,68 @@
+{
+  "rule": [
+    "P7"
+  ],
+  "basis": "documented",
+  "why": "`id`, `title` and `type` cannot be removed.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "status: s",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--unset",
+        "title"
+      ],
+      "exit": 1,
+      "err": {}
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--unset",
+        "type"
+      ],
+      "exit": 1,
+      "err": {}
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--unset",
+        "id"
+      ],
+      "exit": 1,
+      "err": {}
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--unset",
+        "status"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

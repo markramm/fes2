@@ -1,0 +1,44 @@
+{
+  "rule": [
+    "N4"
+  ],
+  "basis": "documented",
+  "why": "`id`, `title` and `type` are not renamed, or renamed to.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "status: s",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--rename-field",
+        "title=extra"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--rename-field",
+        "status=id"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED"
+      }
+    }
+  ]
+}

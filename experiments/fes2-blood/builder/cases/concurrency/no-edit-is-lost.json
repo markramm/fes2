@@ -1,0 +1,99 @@
+{
+  "rule": [
+    "L1"
+  ],
+  "basis": "documented",
+  "why": "Eight edits at once all land.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "parallel": [
+        [
+          "patch",
+          "a",
+          "--append",
+          "tags=t0"
+        ],
+        [
+          "patch",
+          "a",
+          "--append",
+          "tags=t1"
+        ],
+        [
+          "patch",
+          "a",
+          "--append",
+          "tags=t2"
+        ],
+        [
+          "patch",
+          "a",
+          "--append",
+          "tags=t3"
+        ],
+        [
+          "patch",
+          "a",
+          "--append",
+          "tags=t4"
+        ],
+        [
+          "patch",
+          "a",
+          "--append",
+          "tags=t5"
+        ],
+        [
+          "patch",
+          "a",
+          "--append",
+          "tags=t6"
+        ],
+        [
+          "patch",
+          "a",
+          "--append",
+          "tags=t7"
+        ]
+      ],
+      "exits": {
+        "0": 8
+      },
+      "any_bytes": [
+        "a.md"
+      ]
+    },
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "out": {
+        "fields": {
+          "tags": {
+            "$set": [
+              "t0",
+              "t1",
+              "t2",
+              "t3",
+              "t4",
+              "t5",
+              "t6",
+              "t7"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "rule": [
+    "W4"
+  ],
+  "basis": "documented",
+  "why": "An id held by two files is never resolved by guessing.",
+  "files": {
+    "one.md": [
+      "---",
+      "id: same",
+      "title: A",
+      "type: note",
+      "---",
+      "1"
+    ],
+    "two.md": [
+      "---",
+      "id: same",
+      "title: A",
+      "type: note",
+      "---",
+      "2"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "same"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "AMBIGUOUS",
+        "candidate_paths": [
+          "one.md",
+          "two.md"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "same",
+        "--set",
+        "status=x"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "AMBIGUOUS"
+      }
+    }
+  ]
+}

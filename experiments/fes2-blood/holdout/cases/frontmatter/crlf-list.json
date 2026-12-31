@@ -1,0 +1,27 @@
+{
+  "rule": [
+    "P6",
+    "P8",
+    "P9"
+  ],
+  "basis": "format",
+  "why": "List edits in a Windows-style file.",
+  "files": {
+    "a.md": "---\r\nid: a\r\ntitle: A\r\ntype: note\r\nrefs:\r\n    - a\r\n    - b\r\n---\r\nx"
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append",
+        "refs=c",
+        "--remove",
+        "refs=a"
+      ],
+      "files": {
+        "a.md": "---\r\nid: a\r\ntitle: A\r\ntype: note\r\nrefs:\r\n    - b\r\n    - c\r\n---\r\nx"
+      }
+    }
+  ]
+}

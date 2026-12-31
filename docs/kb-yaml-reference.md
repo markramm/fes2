@@ -55,7 +55,7 @@ Every Markdown entry across all types automatically supports six universal front
 
 | Field | Required | Type | Notes |
 | :--- | :---: | :--- | :--- |
-| `id` | Yes | string | Unique within the KB; may be auto-generated from `id_template` or slugified `title`. |
+| `id` | Yes | string | Unique within the KB; may be auto-generated from `id_template` or slugified `title`. `fes patch` does not change it. |
 | `title` | Yes | string | Human-readable entry title. |
 | `type` | Yes | string | Must match a key declared under `types:` on `fes create`. |
 | `summary` | No | string | Short one-line summary indexed by lexical/semantic search. |
@@ -267,7 +267,7 @@ state_machine:
         any_item_matches: { pass: fact_check, verdict: holds }
 ```
 
-- **`transitions`**: When non-empty, `fes patch` and `fes queue transition` reject unlisted `(from -> to)` edges with `TRANSITION_DENIED` and enforce `--reason` when `reason_required: true`.
+- **`transitions`**: When non-empty, `fes patch` and `fes queue transition` reject unlisted `(from -> to)` edges with `TRANSITION_DENIED` and enforce `--reason` when `reason_required: true`. Both append the reason to `.kb/meta/<encoded-id>.jsonl` as a `work_log` record with `data.transition` (`from`, `to`) and `data.reason`; `fes patch` appends one only when a reason is given and the status changes.
 - **`settled`**: Terminal states excluded from open-work queues, blocker checks, and `unique_while_open` collisions.
 - **`state_requirements`**: Per-state field assertions keyed by declared state names and enforced on `fes create`, `fes patch` (evaluated when the state field changes, the entry is retyped, or a requirement's root field is touched), `fes queue transition`, and `fes lint`. Each rule accepts only four keys (`deny_unknown_fields`):
   - `path` (required): Top-level field or dotted path through declared `object` properties (or into an open `object`; cannot descend into non-object or universal fields).

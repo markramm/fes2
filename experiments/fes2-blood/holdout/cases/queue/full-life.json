@@ -1,0 +1,126 @@
+{
+  "rule": [
+    "Q6",
+    "V4"
+  ],
+  "basis": "documented",
+  "why": "Create, accept, claim, start, review, done.",
+  "steps": [
+    {
+      "run": [
+        "create",
+        "-t",
+        "task",
+        "--title",
+        "T"
+      ],
+      "any_bytes": [
+        "t.md"
+      ]
+    },
+    {
+      "run": [
+        "patch",
+        "t",
+        "--set",
+        "status=accepted"
+      ],
+      "any_bytes": [
+        "t.md"
+      ]
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "t",
+        "--worker",
+        "w"
+      ]
+    },
+    {
+      "run": [
+        "queue",
+        "transition",
+        "t",
+        "in_progress",
+        "--worker",
+        "w"
+      ],
+      "any_bytes": [
+        "t.md"
+      ],
+      "records": {
+        "t.jsonl": [
+          {}
+        ]
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "transition",
+        "t",
+        "review",
+        "--worker",
+        "w"
+      ],
+      "any_bytes": [
+        "t.md"
+      ],
+      "records": {
+        "t.jsonl": [
+          {}
+        ]
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "transition",
+        "t",
+        "accepted",
+        "--worker",
+        "w"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "TRANSITION_DENIED"
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "transition",
+        "t",
+        "done",
+        "--worker",
+        "w"
+      ],
+      "files": {
+        "t.md": [
+          "---",
+          "id: t",
+          "title: T",
+          "type: task",
+          "status: done",
+          "---",
+          "",
+          "# T"
+        ]
+      },
+      "records": {
+        "t.jsonl": [
+          {
+            "data": {
+              "transition": {
+                "from": "review",
+                "to": "done"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

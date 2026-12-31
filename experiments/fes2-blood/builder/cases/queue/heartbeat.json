@@ -1,0 +1,68 @@
+{
+  "rule": [
+    "Q4"
+  ],
+  "basis": "documented",
+  "why": "Only the holder can extend a claim.",
+  "files": {
+    "t.md": [
+      "---",
+      "id: t",
+      "title: T",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "queue",
+        "heartbeat",
+        "t",
+        "--worker",
+        "w1"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND"
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "t",
+        "--worker",
+        "w1"
+      ]
+    },
+    {
+      "run": [
+        "queue",
+        "heartbeat",
+        "t",
+        "--worker",
+        "w1"
+      ],
+      "out": {
+        "action": "heartbeat"
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "heartbeat",
+        "t",
+        "--worker",
+        "w2"
+      ],
+      "exit": 4,
+      "err": {
+        "code": "LEASE_HELD",
+        "retryable": true
+      }
+    }
+  ]
+}

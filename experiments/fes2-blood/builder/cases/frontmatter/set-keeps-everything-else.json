@@ -1,0 +1,58 @@
+{
+  "rule": [
+    "P2",
+    "P3"
+  ],
+  "basis": "format",
+  "why": "Changing one value leaves odd spacing, quotes, comments and blank lines alone.",
+  "files": {
+    "a.md": [
+      "---",
+      "# leading comment",
+      "id: a",
+      "title: 'A'   # keep this",
+      "type:   note",
+      "",
+      "status: \"old\" # why",
+      "tags: [x,  y]",
+      "# trailing comment",
+      "---",
+      "",
+      "Body  ",
+      "no newline fix"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=new"
+      ],
+      "out": {
+        "changed": true,
+        "changed_layers": [
+          "frontmatter"
+        ]
+      },
+      "files": {
+        "a.md": [
+          "---",
+          "# leading comment",
+          "id: a",
+          "title: 'A'   # keep this",
+          "type:   note",
+          "",
+          "status: new # why",
+          "tags: [x,  y]",
+          "# trailing comment",
+          "---",
+          "",
+          "Body  ",
+          "no newline fix"
+        ]
+      }
+    }
+  ]
+}

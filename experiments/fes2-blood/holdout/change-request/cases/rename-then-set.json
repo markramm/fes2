@@ -1,0 +1,43 @@
+{
+  "rule": [
+    "N6"
+  ],
+  "basis": "documented",
+  "why": "The rename comes first, so `--set` sees the new name.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "count: 1",
+      "extra: old # c",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=new",
+        "--rename-field",
+        "extra=status"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "count: 1",
+          "status: new # c",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

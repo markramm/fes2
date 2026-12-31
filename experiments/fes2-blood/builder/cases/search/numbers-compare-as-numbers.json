@@ -1,0 +1,70 @@
+{
+  "rule": [
+    "S4"
+  ],
+  "basis": "documented",
+  "why": "10 is more than 7.",
+  "files": {
+    "bonds.md": [
+      "---",
+      "id: bonds",
+      "title: Bond issue",
+      "type: note",
+      "status: open",
+      "count: 3",
+      "tags:",
+      "  - money",
+      "  - city",
+      "---",
+      "Revenue bonds pay for the bridge."
+    ],
+    "bridge.md": [
+      "---",
+      "id: bridge",
+      "title: Bridge works",
+      "type: note",
+      "status: done",
+      "count: 10",
+      "tags:",
+      "  - city",
+      "---",
+      "The bridge was running late. Café nearby."
+    ],
+    "school.md": [
+      "---",
+      "id: school",
+      "title: School roof",
+      "type: note",
+      "status: open",
+      "count: 7",
+      "---",
+      "A new roof for the school."
+    ],
+    "r.md": [
+      "---",
+      "id: r",
+      "title: North",
+      "type: report",
+      "region: north",
+      "---",
+      "Bridge report."
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "query",
+        "--where",
+        "count>7"
+      ],
+      "out": {
+        "total": 1,
+        "hits": {
+          "$ids": [
+            "bridge"
+          ]
+        }
+      }
+    }
+  ]
+}

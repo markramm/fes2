@@ -1,0 +1,48 @@
+{
+  "rule": [
+    "P8"
+  ],
+  "basis": "format",
+  "why": "A list item is added at the list's own indent, and comments inside the list stay.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "refs:  # sources",
+      "    - one  # first",
+      "    # between",
+      "    - two",
+      "status: s",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append",
+        "refs=three"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "refs:  # sources",
+          "    - one  # first",
+          "    # between",
+          "    - two",
+          "    - three",
+          "status: s",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

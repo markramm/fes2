@@ -1,0 +1,49 @@
+{
+  "rule": [
+    "B3"
+  ],
+  "basis": "observed",
+  "why": "The first text goes under the heading, after one blank line.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "## N",
+      "",
+      "## M",
+      "",
+      "m"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append-section",
+        "N",
+        "--content",
+        "new"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "## N",
+          "",
+          "new",
+          "",
+          "## M",
+          "",
+          "m"
+        ]
+      }
+    }
+  ]
+}

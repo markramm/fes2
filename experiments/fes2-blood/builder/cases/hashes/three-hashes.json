@@ -1,0 +1,23 @@
+{
+  "rule": [
+    "H1"
+  ],
+  "basis": "documented",
+  "why": "Which bytes each hash covers.",
+  "files": {
+    "a.md": "---\nid: a\ntitle: A\ntype: note\n---\nBody\n"
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "out": {
+        "content_hash": "blake3:29ba05e4f7324c627b008cf19548af5b9d8a6fa64fcf6e1860980758e92afb5d",
+        "frontmatter_hash": "blake3:218ad15e35ace57b05bf72b6f5fdf1f1ff2f65b591b7625d13070fd9854c1dca",
+        "body_hash": "blake3:8b5fc66c3a2c97f22bc182a9c666e2cdb3a4bf457f363b5f905f24249c80ab90"
+      }
+    }
+  ]
+}

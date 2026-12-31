@@ -1,0 +1,55 @@
+{
+  "rule": [
+    "S4"
+  ],
+  "basis": "documented",
+  "why": "Several `--type` need one to match.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ],
+    "r.md": [
+      "---",
+      "id: r",
+      "title: A",
+      "type: report",
+      "region: n",
+      "---",
+      "x"
+    ],
+    "t.md": [
+      "---",
+      "id: t",
+      "title: T",
+      "type: task",
+      "status: proposed",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "query",
+        "--type",
+        "note",
+        "--type",
+        "report"
+      ],
+      "out": {
+        "total": 2,
+        "hits": {
+          "$ids": [
+            "a",
+            "r"
+          ]
+        }
+      }
+    }
+  ]
+}

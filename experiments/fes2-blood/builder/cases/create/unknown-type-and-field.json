@@ -1,0 +1,45 @@
+{
+  "rule": [
+    "V1"
+  ],
+  "basis": "documented",
+  "why": "Names the schema does not declare are refused.",
+  "steps": [
+    {
+      "run": [
+        "create",
+        "--title",
+        "T",
+        "-t",
+        "reprot"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED",
+        "did_you_mean": {
+          "$contains": [
+            "report"
+          ]
+        }
+      }
+    },
+    {
+      "run": [
+        "create",
+        "--title",
+        "T",
+        "-f",
+        "stauts=x"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED",
+        "violations": [
+          {
+            "field": "stauts"
+          }
+        ]
+      }
+    }
+  ]
+}

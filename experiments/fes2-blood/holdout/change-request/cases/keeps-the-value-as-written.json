@@ -1,0 +1,55 @@
+{
+  "rule": [
+    "N1"
+  ],
+  "basis": "documented",
+  "why": "Only the key's text changes.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "status: s",
+      "extra:  # sources",
+      "    - one  # first",
+      "    # between",
+      "    - 'two'",
+      "count: 1",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--rename-field",
+        "extra=refs"
+      ],
+      "out": {
+        "changed": true,
+        "changed_layers": [
+          "frontmatter"
+        ]
+      },
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "status: s",
+          "refs:  # sources",
+          "    - one  # first",
+          "    # between",
+          "    - 'two'",
+          "count: 1",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

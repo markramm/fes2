@@ -41,7 +41,7 @@ pub struct FrontmatterKeySpan {
     pub key_line_start: usize,
     /// Byte offset of the end of this key's value lines (including trailing newline, excluding standalone comments/blank lines after it).
     pub value_end: usize,
-    /// Optional inline `# ...` comment preserved on single-line scalar values.
+    /// The `# ...` comment on the key's own line, kept when the value is replaced.
     pub inline_comment: Option<String>,
     pub line_number: usize,
 }

@@ -1,0 +1,33 @@
+{
+  "rule": [
+    "N3"
+  ],
+  "basis": "documented",
+  "why": "Never overwrites another key.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "status: s",
+      "extra: e",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--rename-field",
+        "status=extra"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED"
+      }
+    }
+  ]
+}

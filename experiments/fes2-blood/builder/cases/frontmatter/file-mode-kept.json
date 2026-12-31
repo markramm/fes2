@@ -1,0 +1,46 @@
+{
+  "rule": [
+    "L3"
+  ],
+  "basis": "documented",
+  "why": "A write keeps the file's permissions.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "chmod": {
+        "a.md": "640"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=x"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "status: x",
+          "---",
+          "x"
+        ]
+      },
+      "mode": {
+        "a.md": "640"
+      }
+    }
+  ]
+}

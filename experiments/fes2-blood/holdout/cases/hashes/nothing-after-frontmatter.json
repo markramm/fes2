@@ -1,0 +1,24 @@
+{
+  "rule": [
+    "H1"
+  ],
+  "basis": "documented",
+  "why": "No newline after the closing line: the body is empty.",
+  "files": {
+    "a.md": "---\nid: a\ntitle: A\ntype: note\n---"
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "out": {
+        "content_hash": "blake3:218ad15e35ace57b05bf72b6f5fdf1f1ff2f65b591b7625d13070fd9854c1dca",
+        "frontmatter_hash": "blake3:218ad15e35ace57b05bf72b6f5fdf1f1ff2f65b591b7625d13070fd9854c1dca",
+        "body_hash": "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+        "body": ""
+      }
+    }
+  ]
+}

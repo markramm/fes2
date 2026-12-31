@@ -1,0 +1,35 @@
+{
+  "rule": [
+    "L4"
+  ],
+  "basis": "documented",
+  "why": "`--dry-run` reports the change and leaves the file.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=x",
+        "--dry-run"
+      ],
+      "out": {
+        "dry_run": true,
+        "changed": true,
+        "diff": {
+          "$re": "(?m)^\\+status: x$"
+        }
+      }
+    }
+  ]
+}

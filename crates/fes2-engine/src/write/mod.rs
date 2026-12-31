@@ -13,6 +13,8 @@ use crate::authz::ScopedLibrary;
 use crate::files::atomic::atomic_write_str;
 use crate::files::lock::KbWriteLock;
 use crate::library::KbHandle;
+use crate::queue::work_log::patch_reason_record;
+use crate::validate::id_kept::validate_id_kept;
 use crate::validate::state_rules::check_unique_while_open;
 use crate::validate::{
     ensure_unique_entry_id, prepare_new_entry, validate_entry_fields, validate_patch_fields,
@@ -30,7 +32,7 @@ use crate::write::lock::{
     acquire_locked_entry_target, coerce_patch_ops, resolve_patch_target_type, LockedEntryTarget,
 };
 use crate::write::meta::{
-    append_patch_stale_records, reconcile_patch_split_meta, simulate_dry_run_epistemic,
+    append_patch_records, reconcile_patch_split_meta, simulate_dry_run_epistemic,
 };
 use crate::write::move_links::{
     apply_move_with_rewrites, plan_move_link_rewrites, render_move_dry_run_diff, MoveTargetCtx,
@@ -165,25 +167,31 @@ pub fn exec_patch(
 ) -> Result<WriteOutcome, FesError> {
     let locked =
         acquire_locked_entry_target(scoped, index, req.kb.as_deref(), &req.id, Capability::Write)?;
-    exec_patch_locked(
-        scoped,
-        index,
-        &LockedPatchTarget {
-            handle: locked.handle,
-            clean_id: &locked.clean_id,
-            rel_path: &locked.rel_path,
-        },
-        req,
-        &locked.guard,
-    )
+    let target = LockedPatchTarget {
+        handle: locked.handle,
+        clean_id: &locked.clean_id,
+        rel_path: &locked.rel_path,
+    };
+    patch_locked(scoped, index, &target, req, req.reason.as_deref())
 }
 
+/// Patches an entry for a queue command that holds the write lock and records the change itself.
 pub(crate) fn exec_patch_locked(
     scoped: &ScopedLibrary<'_>,
     index: &mut SqliteIndex,
     target: &LockedPatchTarget<'_>,
     req: &PatchRequest,
     _guard: &KbWriteLock,
+) -> Result<WriteOutcome, FesError> {
+    patch_locked(scoped, index, target, req, None)
+}
+
+fn patch_locked(
+    scoped: &ScopedLibrary<'_>,
+    index: &mut SqliteIndex,
+    target: &LockedPatchTarget<'_>,
+    req: &PatchRequest,
+    reason_to_record: Option<&str>,
 ) -> Result<WriteOutcome, FesError> {
     let handle = target.handle;
     let clean_id = target.clean_id;
@@ -219,14 +227,16 @@ pub(crate) fn exec_patch_locked(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("note");
 
-    validate_patch_fields(&PatchValidationInput {
+    let validation = PatchValidationInput {
         handle,
         before_type,
         entry_type,
         before_fields: &before_parsed.fields,
         after_fields: &patched.parsed.fields,
         ops: &reconciled.ops,
-    })?;
+    };
+    validate_patch_fields(&validation)?;
+    validate_id_kept(index, clean_id, &validation)?;
     if req.validate_link_targets && !req.force {
         crate::validate::patch::validate_link_targets_for_patch(
             scoped,
@@ -249,6 +259,15 @@ pub(crate) fn exec_patch_locked(
         &patched.parsed.fields,
     )?;
 
+    let actor = &scoped.principal().actor;
+    let mut records = reconciled.stale_records;
+    records.extend(patch_reason_record(
+        &validation,
+        actor,
+        clean_id,
+        reason_to_record,
+    )?);
+
     finalize_patch_outcome(
         &PatchFinalizeCtx {
             scoped,
@@ -259,7 +278,7 @@ pub(crate) fn exec_patch_locked(
             current_raw: &current_raw,
             before_hashes: &before_hashes,
             ops: &reconciled.ops,
-            stale_records: &reconciled.stale_records,
+            records: &records,
             warnings: &reconciled.warnings,
             dry_run: req.dry_run,
         },
@@ -277,7 +296,7 @@ struct PatchFinalizeCtx<'a> {
     current_raw: &'a str,
     before_hashes: &'a EntryLayerHashes,
     ops: &'a [PatchOp],
-    stale_records: &'a [MetaRecord],
+    records: &'a [MetaRecord],
     warnings: &'a [String],
     dry_run: bool,
 }
@@ -327,7 +346,7 @@ fn finalize_patch_outcome(
         let merged_parsed = parse_entry(&patched.content)?;
         verify_untouched_frontmatter_keys(&before_strict.fields, &merged_parsed.fields, ctx.ops)?;
         atomic_write_str(ctx.abs_path, &patched.content)?;
-        append_patch_stale_records(ctx.handle, ctx.clean_id, ctx.stale_records)?;
+        append_patch_records(ctx.handle, ctx.clean_id, ctx.records)?;
         index.sync_kb(&ctx.handle.as_disk_source())?;
     }
     let scope = ctx.scoped.read_scope();

@@ -1,0 +1,65 @@
+{
+  "rule": [
+    "G1",
+    "E4"
+  ],
+  "basis": "documented",
+  "why": "A file changed since it was read is not overwritten, and the reply gives the hashes to retry with.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "save": {
+        "all": "content_hash",
+        "front": "frontmatter_hash",
+        "body": "body_hash"
+      }
+    },
+    {
+      "write": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "someone else"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=x",
+        "--expect-hash",
+        "${all}"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "CONFLICT",
+        "retryable": true,
+        "current_hash": {
+          "$re": "^blake3:"
+        },
+        "current_frontmatter_hash": "${front}",
+        "current_body_hash": {
+          "$re": "^blake3:"
+        }
+      }
+    }
+  ]
+}

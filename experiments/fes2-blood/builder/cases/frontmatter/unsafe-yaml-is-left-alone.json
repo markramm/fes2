@@ -1,0 +1,133 @@
+{
+  "rule": [
+    "P11"
+  ],
+  "basis": "documented",
+  "why": "A file with anchors, a merge key, repeated keys or a one-line mapping is never edited.",
+  "files": {
+    "ok.md": [
+      "---",
+      "id: ok",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ],
+    "anchor.md": [
+      "---",
+      "id: anchor",
+      "title: T",
+      "type: note",
+      "refs: &r",
+      "  - one",
+      "extra: *r",
+      "---",
+      "x"
+    ],
+    "repeat.md": [
+      "---",
+      "id: repeat",
+      "title: T",
+      "title: U",
+      "type: note",
+      "---",
+      "x"
+    ],
+    "flow.md": [
+      "---",
+      "{id: flow, title: T, type: note}",
+      "---",
+      "x"
+    ],
+    "merge.md": [
+      "---",
+      "id: merge",
+      "title: T",
+      "type: note",
+      "<<: {count: 1}",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "anchor",
+        "--set",
+        "status=x"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "UNSAFE_YAML_CONSTRUCT",
+        "candidate_paths": [
+          "anchor.md"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "repeat",
+        "--set",
+        "status=x"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "UNSAFE_YAML_CONSTRUCT",
+        "candidate_paths": [
+          "repeat.md"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "flow",
+        "--set",
+        "status=x"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "UNSAFE_YAML_CONSTRUCT",
+        "candidate_paths": [
+          "flow.md"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "merge",
+        "--set",
+        "status=x"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "UNSAFE_YAML_CONSTRUCT",
+        "candidate_paths": [
+          "merge.md"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "ok",
+        "--set",
+        "status=x"
+      ],
+      "files": {
+        "ok.md": [
+          "---",
+          "id: ok",
+          "title: A",
+          "type: note",
+          "status: x",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

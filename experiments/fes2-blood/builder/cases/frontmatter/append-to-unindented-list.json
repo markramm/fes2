@@ -1,0 +1,44 @@
+{
+  "rule": [
+    "P8"
+  ],
+  "basis": "format",
+  "why": "A list written flush with its key stays flush.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "tags:",
+      "- y",
+      "status: s",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append",
+        "tags=z"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "tags:",
+          "- y",
+          "- z",
+          "status: s",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

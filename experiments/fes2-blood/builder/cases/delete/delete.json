@@ -1,0 +1,79 @@
+{
+  "rule": [
+    "D1",
+    "D2"
+  ],
+  "basis": "documented",
+  "why": "The file goes; a record says what was deleted.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ],
+    "b.md": [
+      "---",
+      "id: b",
+      "title: A",
+      "type: note",
+      "---",
+      "y"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "save": {
+        "all": "content_hash",
+        "front": "frontmatter_hash",
+        "body": "body_hash"
+      }
+    },
+    {
+      "run": [
+        "delete",
+        "a",
+        "--expect-hash",
+        "${all}"
+      ],
+      "out": {
+        "id": "a",
+        "path": "a.md",
+        "changed": true
+      },
+      "files": {
+        "a.md": null
+      },
+      "records": {
+        "a.jsonl": [
+          {
+            "kind": "work_log",
+            "target": "entry",
+            "verdict": "deleted",
+            "data": {
+              "tombstone": true,
+              "deleted_hash": "${all}",
+              "deleted_path": "a.md"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND"
+      }
+    }
+  ]
+}

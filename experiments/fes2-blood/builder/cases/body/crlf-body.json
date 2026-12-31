@@ -1,0 +1,26 @@
+{
+  "rule": [
+    "B3",
+    "P6"
+  ],
+  "basis": "format",
+  "why": "Text added to a Windows-style file gets Windows line endings.",
+  "files": {
+    "a.md": "---\r\nid: a\r\ntitle: A\r\ntype: note\r\n---\r\n## N\r\n\r\nx\r\n"
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append-section",
+        "N",
+        "--content",
+        "p\nq"
+      ],
+      "files": {
+        "a.md": "---\r\nid: a\r\ntitle: A\r\ntype: note\r\n---\r\n## N\r\n\r\nx\r\np\r\nq\r\n\r\n"
+      }
+    }
+  ]
+}

@@ -26,7 +26,7 @@ use crate::patcher::list::{try_surgical_block_list_append, try_surgical_block_li
 pub use crate::patcher::wikilinks::{
     qualify_bare_wikilinks, RewrittenWikilinks, WikilinkResolution, WikilinkRewrite,
 };
-use crate::yaml_emit::{format_yaml_top_level_field, is_inline_yaml_value};
+use crate::yaml_emit::format_yaml_top_level_field;
 use fes2_model::{ErrorCode, FesError, PatchOp};
 use similar::TextDiff;
 use std::borrow::Cow;
@@ -371,13 +371,7 @@ impl<'a> PatchSession<'a> {
         if let Some(idx) = self.fm.key_spans.iter().position(|s| s.key == field) {
             let emit_comment = self.fm.key_spans[idx].inline_comment.clone();
             let rendered = format_yaml_top_level_field(field, value, nl, emit_comment.as_deref());
-            // Multi-line block collections move the inline comment onto `key: # comment` (where
-            // `scan_frontmatter_key_spans` records `inline_comment: None` because the comment is
-            // already part of the header line inside `span_text`).
-            let next_span_comment = is_inline_yaml_value(value)
-                .then_some(emit_comment)
-                .flatten();
-            self.fm.replace_key_span(idx, &rendered, next_span_comment);
+            self.fm.replace_key_span(idx, &rendered, emit_comment);
         } else {
             let rendered = format_yaml_top_level_field(field, value, nl, None);
             self.fm.insert_new_key(field, &rendered);

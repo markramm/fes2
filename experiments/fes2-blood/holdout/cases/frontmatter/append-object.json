@@ -1,0 +1,44 @@
+{
+  "rule": [
+    "P8",
+    "P10"
+  ],
+  "basis": "documented",
+  "why": "A JSON object becomes a mapping item with sorted keys.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "items:",
+      "  - k: v",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append",
+        "items={\"url\":\"https://e.org/a\",\"n\":1}"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "items:",
+          "  - k: v",
+          "  - \"n\": 1",
+          "    url: \"https://e.org/a\"",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

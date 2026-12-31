@@ -1,0 +1,77 @@
+{
+  "rule": [
+    "S4"
+  ],
+  "basis": "documented",
+  "why": "A filter on a field or type that does not exist is an error, not an empty result.",
+  "files": {
+    "bonds.md": [
+      "---",
+      "id: bonds",
+      "title: Bond issue",
+      "type: note",
+      "status: open",
+      "count: 3",
+      "tags:",
+      "  - money",
+      "  - city",
+      "---",
+      "Revenue bonds pay for the bridge."
+    ],
+    "bridge.md": [
+      "---",
+      "id: bridge",
+      "title: Bridge works",
+      "type: note",
+      "status: done",
+      "count: 10",
+      "tags:",
+      "  - city",
+      "---",
+      "The bridge was running late. Café nearby."
+    ],
+    "school.md": [
+      "---",
+      "id: school",
+      "title: School roof",
+      "type: note",
+      "status: open",
+      "count: 7",
+      "---",
+      "A new roof for the school."
+    ],
+    "r.md": [
+      "---",
+      "id: r",
+      "title: North",
+      "type: report",
+      "region: north",
+      "---",
+      "Bridge report."
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "query",
+        "--where",
+        "nope=1"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    },
+    {
+      "run": [
+        "query",
+        "--type",
+        "nope"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    }
+  ]
+}

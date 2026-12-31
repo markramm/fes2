@@ -1,0 +1,73 @@
+{
+  "rule": [
+    "B3"
+  ],
+  "basis": "documented",
+  "why": "New text goes at the end of the section, before the next heading.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "# Top",
+      "",
+      "Intro",
+      "",
+      "## Notes",
+      "",
+      "old text",
+      "",
+      "### Sub",
+      "",
+      "deep",
+      "",
+      "## Next",
+      "",
+      "last"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--append-section",
+        "Notes",
+        "--content",
+        "more"
+      ],
+      "out": {
+        "changed_layers": [
+          "body"
+        ]
+      },
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "# Top",
+          "",
+          "Intro",
+          "",
+          "## Notes",
+          "",
+          "old text",
+          "",
+          "### Sub",
+          "",
+          "deep",
+          "more",
+          "",
+          "## Next",
+          "",
+          "last"
+        ]
+      }
+    }
+  ]
+}

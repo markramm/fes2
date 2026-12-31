@@ -1,0 +1,108 @@
+{
+  "rule": [
+    "P13"
+  ],
+  "basis": "documented",
+  "why": "`patch` refuses another id, taken or not, and accepts the one the file has.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ],
+    "b.md": [
+      "---",
+      "id: b",
+      "title: A",
+      "type: note",
+      "---",
+      "y"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "id=b"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED",
+        "violations": [
+          {
+            "field": "id"
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "id=new"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED",
+        "violations": [
+          {
+            "field": "id"
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "id=Bad ID!"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED",
+        "violations": [
+          {
+            "field": "id"
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "id=a"
+      ],
+      "out": {
+        "changed": false
+      },
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "x"
+        ]
+      }
+    },
+    {
+      "run": [
+        "get",
+        "b"
+      ],
+      "out": {
+        "path": "b.md"
+      }
+    }
+  ]
+}

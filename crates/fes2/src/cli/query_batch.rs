@@ -422,8 +422,17 @@ pub(crate) struct GetManyRunOpts<'a> {
     pub(crate) view: RenderView,
 }
 
+/// Whether a failed lookup of one id leaves the other ids of a batch `get` readable: the entry is
+/// missing, two entries share the id, or its file could not be read.
+pub(crate) fn is_skippable_get_error(err: &FesError) -> bool {
+    matches!(
+        err.code,
+        ErrorCode::NotFound | ErrorCode::Ambiguous | ErrorCode::UnsafeYamlConstruct
+    )
+}
+
 /// Runs a multi-id `fes get -` / `fes get a b ...` over one session. When one id fails to
-/// resolve (it is missing, or two entries share it), the other entries are still returned
+/// resolve (see [`is_skippable_get_error`]), the other entries are still returned
 /// instead of the whole command failing with no records.
 ///
 /// Resolved entries go to stdout; every skipped item is reported on stderr as one document in the

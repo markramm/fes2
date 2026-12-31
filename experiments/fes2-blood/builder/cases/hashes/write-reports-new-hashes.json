@@ -1,0 +1,32 @@
+{
+  "rule": [
+    "H3"
+  ],
+  "basis": "documented",
+  "why": "A write replies with the hashes of the file it left, ready for the next guard.",
+  "files": {
+    "a.md": "---\nid: a\ntitle: A\ntype: note\n---\nBody\n"
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=x"
+      ],
+      "out": {
+        "changed": true,
+        "changed_layers": [
+          "frontmatter"
+        ],
+        "content_hash": "blake3:6bbce5282fbda531f727255df3078bff21f4b611f04188b4debee167b31bd517",
+        "frontmatter_hash": "blake3:fc1116a36c21c89e4f4fc09a6e69d17ce5c9374eec5b9ef1f0304125ee51106d",
+        "body_hash": "blake3:8b5fc66c3a2c97f22bc182a9c666e2cdb3a4bf457f363b5f905f24249c80ab90"
+      },
+      "files": {
+        "a.md": "---\nid: a\ntitle: A\ntype: note\nstatus: x\n---\nBody\n"
+      }
+    }
+  ]
+}

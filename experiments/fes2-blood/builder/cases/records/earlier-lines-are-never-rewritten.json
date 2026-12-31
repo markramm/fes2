@@ -1,0 +1,61 @@
+{
+  "rule": [
+    "M1",
+    "M6"
+  ],
+  "basis": "format",
+  "why": "Old lines keep their bytes, even one that is broken or has keys this tool does not know.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "records": {
+    "a.jsonl": [
+      "{\"id\":\"m-1-0\",\"ts\":\"2026-01-01T00:00:00Z\",\"author\":\"o\",\"kind\":\"comment\",\"target\":\"entry\",\"note\":\"old\",\"future_key\":1}",
+      "{broken",
+      ""
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "meta",
+        "log",
+        "a",
+        "--kind",
+        "comment",
+        "--author",
+        "w",
+        "--note",
+        "new"
+      ],
+      "out": {
+        "records": [
+          {
+            "record": {
+              "note": "old"
+            }
+          },
+          {
+            "record": {
+              "note": "new"
+            }
+          }
+        ]
+      },
+      "records": {
+        "a.jsonl": [
+          {
+            "note": "new"
+          }
+        ]
+      }
+    }
+  ]
+}

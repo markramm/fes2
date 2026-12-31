@@ -1,0 +1,40 @@
+{
+  "rule": [
+    "P5"
+  ],
+  "basis": "format",
+  "why": "Setting the value a key already has is not a change, however it is quoted.",
+  "files": {
+    "a.md": [
+      "---",
+      "# leading comment",
+      "id: a",
+      "title: 'A'   # keep this",
+      "type:   note",
+      "",
+      "status: \"old\" # why",
+      "tags: [x,  y]",
+      "# trailing comment",
+      "---",
+      "",
+      "Body  ",
+      "no newline fix"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=old"
+      ],
+      "out": {
+        "changed": false,
+        "changed_layers": {
+          "$absent": true
+        }
+      }
+    }
+  ]
+}

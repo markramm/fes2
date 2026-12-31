@@ -1,0 +1,92 @@
+{
+  "rule": [
+    "V2"
+  ],
+  "basis": "documented",
+  "why": "A value of the wrong type is refused, naming the field.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "count=many"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED",
+        "violations": [
+          {
+            "field": "count"
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "done=maybe"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED",
+        "violations": [
+          {
+            "field": "done"
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "due=2026-13-40"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED",
+        "violations": [
+          {
+            "field": "due"
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "create",
+        "-t",
+        "report",
+        "--title",
+        "R",
+        "-f",
+        "region=n",
+        "-f",
+        "kind=c"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED",
+        "violations": [
+          {
+            "field": "kind"
+          }
+        ]
+      }
+    }
+  ]
+}

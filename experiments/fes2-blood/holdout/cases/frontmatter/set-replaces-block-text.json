@@ -1,0 +1,44 @@
+{
+  "rule": [
+    "P3"
+  ],
+  "basis": "format",
+  "why": "All lines of a multi-line text are replaced.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "extra: |",
+      "  one: 1",
+      "",
+      "  two",
+      "status: s",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "extra=short"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "extra: short",
+          "status: s",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

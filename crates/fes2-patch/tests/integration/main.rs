@@ -12,6 +12,8 @@ mod patcher_block_yaml;
 mod patcher_edge_cases;
 #[path = "../patcher_hardening.rs"]
 mod patcher_hardening;
+#[path = "../patcher_key_line_comments.rs"]
+mod patcher_key_line_comments;
 #[path = "../patcher_regressions.rs"]
 mod patcher_regressions;
 #[path = "../pyrite_write_value_hash_parity.rs"]

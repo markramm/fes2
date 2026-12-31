@@ -1,0 +1,50 @@
+{
+  "rule": [
+    "R2"
+  ],
+  "basis": "observed",
+  "why": "No `title` key: the first heading is the title; no heading: the id is.",
+  "files": {
+    "h.md": [
+      "---",
+      "type: note",
+      "---",
+      "text",
+      "",
+      "## First",
+      "",
+      "# Second"
+    ],
+    "n.md": [
+      "---",
+      "type: note",
+      "---",
+      "text"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "h"
+      ],
+      "out": {
+        "title": "First",
+        "fields": {
+          "title": {
+            "$absent": true
+          }
+        }
+      }
+    },
+    {
+      "run": [
+        "get",
+        "n"
+      ],
+      "out": {
+        "title": "n"
+      }
+    }
+  ]
+}

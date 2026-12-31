@@ -1,0 +1,69 @@
+{
+  "rule": [
+    "R7",
+    "H4"
+  ],
+  "basis": "documented",
+  "why": "A cut body says so, and its hashes are marked so they cannot guard a body edit.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "1",
+      "2",
+      "3"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a",
+        "--max-lines",
+        "2"
+      ],
+      "out": {
+        "body": "1\n2",
+        "body_truncated": true,
+        "content_hash": {
+          "$re": "^truncated:blake3:[0-9a-f]{64}$"
+        },
+        "body_hash": {
+          "$re": "^truncated:blake3:"
+        },
+        "frontmatter_hash": {
+          "$re": "^blake3:"
+        }
+      }
+    },
+    {
+      "run": [
+        "get",
+        "a",
+        "--max-lines",
+        "3"
+      ],
+      "out": {
+        "body_truncated": false,
+        "content_hash": {
+          "$re": "^blake3:"
+        }
+      }
+    },
+    {
+      "run": [
+        "get",
+        "a",
+        "--max-lines",
+        "0"
+      ],
+      "exit": 2,
+      "err": {
+        "code": "INVALID_ARGUMENT"
+      }
+    }
+  ]
+}

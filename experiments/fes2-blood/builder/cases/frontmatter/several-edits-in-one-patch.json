@@ -1,0 +1,58 @@
+{
+  "rule": [
+    "P1"
+  ],
+  "basis": "documented",
+  "why": "All edits are applied and written once.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "status: old",
+      "count: 1",
+      "refs:",
+      "  - one",
+      "  - two",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=new",
+        "--append",
+        "tags=t",
+        "--remove",
+        "refs=one",
+        "--unset",
+        "count"
+      ],
+      "out": {
+        "changed_layers": [
+          "frontmatter"
+        ]
+      },
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "status: new",
+          "refs:",
+          "  - two",
+          "tags:",
+          "  - t",
+          "---",
+          "x"
+        ]
+      }
+    }
+  ]
+}

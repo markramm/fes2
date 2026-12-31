@@ -1,0 +1,1 @@
+`fes get`, `patch`, `move` and `delete` name the file and the reason when the entry asked for is in a file that could not be read, with `UNSAFE_YAML_CONSTRUCT` if its YAML is refused. Before, they answered `NOT_FOUND` as if the entry did not exist. `fes orient` and batch `get` do the same.

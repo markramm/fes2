@@ -1,0 +1,209 @@
+{
+  "rule": [
+    "M1",
+    "M2",
+    "M3"
+  ],
+  "basis": "format",
+  "why": "One record per check, holding the hash of exactly what was checked; the entry file is not touched.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "count: 5",
+      "---",
+      "Para  one. ^p1",
+      "",
+      "## Notes",
+      "",
+      "Some text."
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "field:count",
+        "--source-tier",
+        "1A",
+        "--source",
+        "https://example.org/a",
+        "--author",
+        "w",
+        "--note",
+        "n"
+      ],
+      "out": {
+        "epistemic": {
+          "state": "verified",
+          "verified_anchors": 1,
+          "stale_anchors": 0
+        }
+      },
+      "records": {
+        "a.jsonl": [
+          {
+            "kind": "verification",
+            "author": "w",
+            "target": "field:count",
+            "value_hash": "sha256:ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d",
+            "source_ref": "https://example.org/a",
+            "verdict": "verified",
+            "note": "n",
+            "resolved": false,
+            "data": {
+              "source_tier": "1A"
+            },
+            "id": {
+              "$re": "."
+            },
+            "ts": {
+              "$re": "^\\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z$"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "^p1",
+        "--source-tier",
+        "1A",
+        "--source",
+        "https://example.org/a",
+        "--author",
+        "w",
+        "--note",
+        "n"
+      ],
+      "records": {
+        "a.jsonl": [
+          {
+            "kind": "verification",
+            "author": "w",
+            "target": "block:^p1",
+            "value_hash": "sha256:d10672c8617152916d9f21270bd2597fb18a1dd42313c7be733e0ec98fd23729",
+            "source_ref": "https://example.org/a",
+            "verdict": "verified",
+            "note": "n",
+            "resolved": false,
+            "data": {
+              "source_tier": "1A"
+            },
+            "id": {
+              "$re": "."
+            },
+            "ts": {
+              "$re": "^\\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z$"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "#notes",
+        "--source-tier",
+        "1A",
+        "--source",
+        "https://example.org/a",
+        "--author",
+        "w",
+        "--note",
+        "n"
+      ],
+      "records": {
+        "a.jsonl": [
+          {
+            "kind": "verification",
+            "author": "w",
+            "target": "heading:notes",
+            "value_hash": "sha256:3686f1975a739afbd4a19a80f93c3a87df03614107aafc1711b31fa91733fcd9",
+            "source_ref": "https://example.org/a",
+            "verdict": "verified",
+            "note": "n",
+            "resolved": false,
+            "data": {
+              "source_tier": "1A"
+            },
+            "id": {
+              "$re": "."
+            },
+            "ts": {
+              "$re": "^\\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z$"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "meta",
+        "verify",
+        "a",
+        "--target",
+        "quote",
+        "--source-tier",
+        "1A",
+        "--source",
+        "https://example.org/a",
+        "--author",
+        "w",
+        "--note",
+        "n",
+        "--quote",
+        "Some text"
+      ],
+      "records": {
+        "a.jsonl": [
+          {
+            "kind": "verification",
+            "author": "w",
+            "target": "quote",
+            "value_hash": "sha256:4c2e9e6da31a64c70623619c449a040968cdbea85945bf384fa30ed2d5d24fa3",
+            "source_ref": "https://example.org/a",
+            "verdict": "verified",
+            "note": "n",
+            "resolved": false,
+            "data": {
+              "source_tier": "1A"
+            },
+            "id": {
+              "$re": "."
+            },
+            "ts": {
+              "$re": "^\\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z$"
+            },
+            "quote": "Some text"
+          }
+        ]
+      }
+    },
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "out": {
+        "epistemic": {
+          "state": "verified",
+          "verified_anchors": 4,
+          "stale_anchors": 0
+        }
+      }
+    }
+  ]
+}

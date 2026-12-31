@@ -1,0 +1,61 @@
+{
+  "rule": [
+    "P7"
+  ],
+  "basis": "format",
+  "why": "Removing a key takes its own lines and no comment that stands alone.",
+  "files": {
+    "a.md": [
+      "---",
+      "# leading comment",
+      "id: a",
+      "title: 'A'   # keep this",
+      "type:   note",
+      "",
+      "status: \"old\" # why",
+      "tags: [x,  y]",
+      "# trailing comment",
+      "---",
+      "",
+      "Body  ",
+      "no newline fix"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--unset",
+        "status"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "# leading comment",
+          "id: a",
+          "title: 'A'   # keep this",
+          "type:   note",
+          "",
+          "tags: [x,  y]",
+          "# trailing comment",
+          "---",
+          "",
+          "Body  ",
+          "no newline fix"
+        ]
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--unset",
+        "status"
+      ],
+      "out": {
+        "changed": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+{
+  "rule": [
+    "Q3"
+  ],
+  "basis": "documented",
+  "why": "Each reason a claim is refused has its own code.",
+  "files": {
+    "new.md": [
+      "---",
+      "id: new",
+      "title: NEW",
+      "type: task",
+      "status: proposed",
+      "---",
+      "x"
+    ],
+    "wait.md": [
+      "---",
+      "id: wait",
+      "title: WAIT",
+      "type: task",
+      "status: accepted",
+      "blocked_by:",
+      "  - new",
+      "---",
+      "x"
+    ],
+    "park.md": [
+      "---",
+      "id: park",
+      "title: PARK",
+      "type: task",
+      "status: accepted",
+      "parked_awaiting: a reply",
+      "---",
+      "x"
+    ],
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "queue",
+        "claim",
+        "new",
+        "--worker",
+        "w"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "TRANSITION_DENIED"
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "wait",
+        "--worker",
+        "w"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "park",
+        "--worker",
+        "w"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "a",
+        "--worker",
+        "w"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "PROTOCOL_NOT_BOUND"
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "claim",
+        "nope",
+        "--worker",
+        "w"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND"
+      }
+    }
+  ]
+}

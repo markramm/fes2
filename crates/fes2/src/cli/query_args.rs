@@ -223,7 +223,7 @@ pub struct PatchArgs {
     /// Frontmatter-only `blake3:...` CAS guard (refuses write with `CONFLICT` if frontmatter changed; allows concurrent body edits)
     #[arg(long = "expect-frontmatter-hash")]
     pub expect_frontmatter_hash: Option<String>,
-    /// Explanation required by guarded `state_machine` transitions
+    /// Why the status changes: required by guarded `state_machine` transitions, and recorded in `.kb/meta/`
     #[arg(long, alias = "note")]
     pub reason: Option<String>,
     /// Set frontmatter field `KEY=VALUE` (repeatable; alias: `-f` / `--field`; pass JSON `--set k=["a"]` or `--set 'obj={"k":"v"}'` for arrays/objects)

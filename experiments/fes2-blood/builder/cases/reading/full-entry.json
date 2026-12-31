@@ -1,0 +1,75 @@
+{
+  "rule": [
+    "R1",
+    "R4"
+  ],
+  "basis": "documented",
+  "why": "The whole reply for one ordinary entry.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: Alpha",
+      "type: note",
+      "status: open",
+      "tags:",
+      "  - x",
+      "  - y",
+      "---",
+      "# Alpha",
+      "",
+      "Text."
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "get",
+        "a"
+      ],
+      "out": {
+        "kb": "k",
+        "id": "a",
+        "title": "Alpha",
+        "entry_type": "note",
+        "path": "a.md",
+        "fields": {
+          "$exact": {
+            "id": "a",
+            "title": "Alpha",
+            "type": "note",
+            "status": "open",
+            "tags": [
+              "x",
+              "y"
+            ]
+          }
+        },
+        "frontmatter_lines": [
+          1,
+          9
+        ],
+        "body_lines": [
+          10,
+          12
+        ],
+        "body": "# Alpha\n\nText.\n",
+        "body_truncated": false,
+        "content_hash": {
+          "$re": "^blake3:[0-9a-f]{64}$"
+        },
+        "frontmatter_hash": {
+          "$re": "^blake3:[0-9a-f]{64}$"
+        },
+        "body_hash": {
+          "$re": "^blake3:[0-9a-f]{64}$"
+        },
+        "epistemic": {
+          "state": "unverified",
+          "verified_anchors": 0,
+          "stale_anchors": 0
+        }
+      }
+    }
+  ]
+}

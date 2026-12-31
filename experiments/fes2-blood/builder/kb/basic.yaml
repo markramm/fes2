@@ -1,0 +1,46 @@
+name: k
+version: 2
+ignore_globs:
+  - "drafts/**"
+types:
+  note:
+    fields:
+      status: { type: text }
+      count: { type: number }
+      done: { type: boolean }
+      due: { type: date }
+      refs: { type: ref_list }
+      items: { type: list }
+      extra: { type: any }
+  report:
+    fields:
+      region: { type: text, required: true }
+      kind: { type: select, options: [draft, final], default: draft }
+  task:
+    protocols:
+      claimable:
+        state: status
+        dispatchable_states: [accepted]
+        assignee: assignee
+        priority: priority
+        rank: rank
+        blocked_by: blocked_by
+        parked_awaiting: parked_awaiting
+    state_machine:
+      field: status
+      initial: proposed
+      settled: [done, wont_do]
+      states: [proposed, accepted, in_progress, review, done, wont_do]
+      transitions:
+        - { from: proposed, to: [accepted] }
+        - { from: accepted, to: [in_progress, review] }
+        - { from: accepted, to: [wont_do], reason_required: true }
+        - { from: in_progress, to: [review, accepted] }
+        - { from: review, to: [done] }
+    fields:
+      status: { type: select, options: [proposed, accepted, in_progress, review, done, wont_do], default: proposed, required: true }
+      priority: { type: select, options: [low, medium, high, critical] }
+      rank: { type: number }
+      assignee: { type: text }
+      blocked_by: { type: ref_list, target_types: [task] }
+      parked_awaiting: { type: text }

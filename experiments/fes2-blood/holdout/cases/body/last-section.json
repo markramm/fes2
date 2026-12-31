@@ -1,0 +1,57 @@
+{
+  "rule": [
+    "B2"
+  ],
+  "basis": "documented",
+  "why": "The last section runs to the end of the file.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "## N",
+      "",
+      "n",
+      "",
+      "## M",
+      "",
+      "old",
+      "",
+      "### deep",
+      "",
+      "old"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-section",
+        "M",
+        "--content",
+        "new",
+        "--force"
+      ],
+      "files": {
+        "a.md": [
+          "---",
+          "id: a",
+          "title: A",
+          "type: note",
+          "---",
+          "## N",
+          "",
+          "n",
+          "",
+          "## M",
+          "",
+          "new",
+          ""
+        ]
+      }
+    }
+  ]
+}

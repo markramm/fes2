@@ -1,0 +1,68 @@
+{
+  "rule": [
+    "Q6"
+  ],
+  "basis": "observed",
+  "why": "After a move the worker no longer holds the task.",
+  "files": {
+    "t.md": [
+      "---",
+      "id: t",
+      "title: T",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "queue",
+        "claim",
+        "t",
+        "--worker",
+        "w"
+      ]
+    },
+    {
+      "run": [
+        "queue",
+        "transition",
+        "t",
+        "review",
+        "--worker",
+        "w"
+      ],
+      "files": {
+        "t.md": [
+          "---",
+          "id: t",
+          "title: T",
+          "type: task",
+          "status: review",
+          "---",
+          "x"
+        ]
+      },
+      "records": {
+        "t.jsonl": [
+          {}
+        ]
+      }
+    },
+    {
+      "run": [
+        "queue",
+        "heartbeat",
+        "t",
+        "--worker",
+        "w"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND"
+      }
+    }
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "rule": [
+    "Q1",
+    "Q2"
+  ],
+  "basis": "documented",
+  "why": "Ready means accepted, unclaimed, unblocked and not parked; most urgent first, then rank, then id.",
+  "files": {
+    "none.md": [
+      "---",
+      "id: none",
+      "title: NONE",
+      "type: task",
+      "status: accepted",
+      "---",
+      "x"
+    ],
+    "low.md": [
+      "---",
+      "id: low",
+      "title: LOW",
+      "type: task",
+      "status: accepted",
+      "priority: low",
+      "---",
+      "x"
+    ],
+    "high2.md": [
+      "---",
+      "id: high2",
+      "title: HIGH2",
+      "type: task",
+      "status: accepted",
+      "priority: high",
+      "rank: 2",
+      "---",
+      "x"
+    ],
+    "high1.md": [
+      "---",
+      "id: high1",
+      "title: HIGH1",
+      "type: task",
+      "status: accepted",
+      "priority: high",
+      "rank: 1",
+      "---",
+      "x"
+    ],
+    "crit.md": [
+      "---",
+      "id: crit",
+      "title: CRIT",
+      "type: task",
+      "status: accepted",
+      "priority: critical",
+      "---",
+      "x"
+    ],
+    "new.md": [
+      "---",
+      "id: new",
+      "title: NEW",
+      "type: task",
+      "status: proposed",
+      "priority: critical",
+      "---",
+      "x"
+    ],
+    "wait.md": [
+      "---",
+      "id: wait",
+      "title: WAIT",
+      "type: task",
+      "status: accepted",
+      "blocked_by:",
+      "  - new",
+      "---",
+      "x"
+    ],
+    "park.md": [
+      "---",
+      "id: park",
+      "title: PARK",
+      "type: task",
+      "status: accepted",
+      "parked_awaiting: a reply",
+      "---",
+      "x"
+    ],
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "queue",
+        "ready"
+      ],
+      "out": {
+        "total_ready": 5,
+        "items": [
+          {
+            "id": "crit"
+          },
+          {
+            "id": "high1"
+          },
+          {
+            "id": "high2"
+          },
+          {
+            "id": "low"
+          },
+          {
+            "id": "none"
+          }
+        ]
+      }
+    }
+  ]
+}

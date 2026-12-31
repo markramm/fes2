@@ -1,0 +1,63 @@
+{
+  "rule": [
+    "W2"
+  ],
+  "basis": "format",
+  "why": "Hidden folders, templates, READMEs, ignored paths and other extensions are not entries.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "x"
+    ],
+    "deep/b.md": [
+      "# B"
+    ],
+    "upper.MD": [
+      "# U"
+    ],
+    "README.md": [
+      "# R"
+    ],
+    "deep/readme.md": [
+      "# R"
+    ],
+    "_templates/t.md": [
+      "# T"
+    ],
+    ".hidden/h.md": [
+      "# H"
+    ],
+    ".dot.md": [
+      "# D"
+    ],
+    "drafts/d.md": [
+      "# D"
+    ],
+    "notes.txt": [
+      "text"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "query",
+        "--limit",
+        "50"
+      ],
+      "out": {
+        "total": 3,
+        "hits": {
+          "$ids": [
+            "a",
+            "deep/b",
+            "upper"
+          ]
+        }
+      }
+    }
+  ]
+}

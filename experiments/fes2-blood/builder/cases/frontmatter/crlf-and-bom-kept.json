@@ -1,0 +1,25 @@
+{
+  "rule": [
+    "P6"
+  ],
+  "basis": "format",
+  "why": "A file with Windows line endings and a BOM keeps both, in new lines too.",
+  "files": {
+    "a.md": "﻿---\r\nid: a\r\ntitle: A\r\ntype: note\r\nstatus: a\r\n---\r\nx\r\n\r\ny"
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--set",
+        "status=b",
+        "--append",
+        "tags=t"
+      ],
+      "files": {
+        "a.md": "﻿---\r\nid: a\r\ntitle: A\r\ntype: note\r\nstatus: b\r\ntags:\r\n  - t\r\n---\r\nx\r\n\r\ny"
+      }
+    }
+  ]
+}

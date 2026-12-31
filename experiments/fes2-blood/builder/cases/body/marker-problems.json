@@ -1,0 +1,49 @@
+{
+  "rule": [
+    "B4"
+  ],
+  "basis": "documented",
+  "why": "A marker that is missing or used twice is refused.",
+  "files": {
+    "a.md": [
+      "---",
+      "id: a",
+      "title: A",
+      "type: note",
+      "---",
+      "one ^p1",
+      "",
+      "two ^p1"
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-block",
+        "zz",
+        "--content",
+        "x"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "NOT_FOUND"
+      }
+    },
+    {
+      "run": [
+        "patch",
+        "a",
+        "--replace-block",
+        "p1",
+        "--content",
+        "x"
+      ],
+      "exit": 1,
+      "err": {
+        "code": "VALIDATION_FAILED"
+      }
+    }
+  ]
+}

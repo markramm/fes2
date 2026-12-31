@@ -1,0 +1,84 @@
+{
+  "rule": [
+    "S2"
+  ],
+  "basis": "documented",
+  "why": "When no entry has every word, entries with some of them are returned and marked weak.",
+  "files": {
+    "bonds.md": [
+      "---",
+      "id: bonds",
+      "title: Bond issue",
+      "type: note",
+      "status: open",
+      "count: 3",
+      "tags:",
+      "  - money",
+      "  - city",
+      "---",
+      "Revenue bonds pay for the bridge."
+    ],
+    "bridge.md": [
+      "---",
+      "id: bridge",
+      "title: Bridge works",
+      "type: note",
+      "status: done",
+      "count: 10",
+      "tags:",
+      "  - city",
+      "---",
+      "The bridge was running late. Café nearby."
+    ],
+    "school.md": [
+      "---",
+      "id: school",
+      "title: School roof",
+      "type: note",
+      "status: open",
+      "count: 7",
+      "---",
+      "A new roof for the school."
+    ],
+    "r.md": [
+      "---",
+      "id: r",
+      "title: North",
+      "type: report",
+      "region: north",
+      "---",
+      "Bridge report."
+    ]
+  },
+  "steps": [
+    {
+      "run": [
+        "query",
+        "roof bonds"
+      ],
+      "out": {
+        "total": 2,
+        "hits": {
+          "$ids": [
+            "bonds",
+            "school"
+          ]
+        },
+        "match_verdict": "weak"
+      }
+    },
+    {
+      "run": [
+        "query",
+        "zebra"
+      ],
+      "out": {
+        "total": 0,
+        "hits": {
+          "$ids": []
+        },
+        "match_verdict": "none"
+      }
+    }
+  ]
+}

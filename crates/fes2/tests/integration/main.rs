@@ -234,6 +234,8 @@ mod terminal_sanitize_and_non_tty;
 mod terminal_sanitize_edges;
 #[path = "../unreadable_cli.rs"]
 mod unreadable_cli;
+#[path = "../unreadable_entry_cli.rs"]
+mod unreadable_entry_cli;
 #[path = "../unreadable_regressions_cli.rs"]
 mod unreadable_regressions_cli;
 #[path = "../user_kb_compat_corpus.rs"]
