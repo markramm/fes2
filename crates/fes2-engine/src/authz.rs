@@ -311,6 +311,34 @@ impl<'a> ScopedLibrary<'a> {
             .collect()
     }
 
+    /// Refuses a write by bare id that found its entry in `found_kb` while an unreadable KB, which
+    /// may hold the same id, could take the write too.
+    pub(crate) fn require_no_unreadable_rival(
+        &self,
+        found_kb: &str,
+        id_or_path: &str,
+        cap: Capability,
+    ) -> Result<(), FesError> {
+        let unreadable = self.unreadable_write_targets(cap);
+        if unreadable.is_empty() {
+            return Ok(());
+        }
+        let mut names: Vec<String> = unreadable.iter().map(|kb| (*kb).to_owned()).collect();
+        names.push(found_kb.to_owned());
+        names.sort_unstable();
+        Err(FesError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "'{id_or_path}' was found in KB '{found_kb}', but '{}' cannot be read and may have it too; name the KB to write to",
+                unreadable.join("', '")
+            ),
+        )
+        .with_candidate_kbs(names)
+        .with_suggestion(format!(
+            "Pass --kb {found_kb} or write '{found_kb}:{id_or_path}' to use the copy that was found."
+        )))
+    }
+
     fn several_kbs_error(&self, readable: &[&KbHandle], unreadable: &[&str]) -> FesError {
         let mut names: Vec<String> = readable
             .iter()

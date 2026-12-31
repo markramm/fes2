@@ -8,7 +8,7 @@ pub(crate) mod skipped;
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-pub(crate) use crate::read::locate::{locate_entry, locate_indexed_entry};
+pub(crate) use crate::read::locate::{locate_entry, locate_indexed_entry, names_kb};
 use crate::read::query_types::{resolve_and_validate_query_types, resolve_query_exclude_types};
 pub use crate::schema::exec_health;
 use fes2_index::{

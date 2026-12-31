@@ -39,8 +39,21 @@ fn ambiguous_id_error(kb: &str, id: &str, paths: &[String]) -> FesError {
     ))
 }
 
+/// Whether the caller said which KB it means, with `kb_opt` or a `<kb>:` prefix.
+pub(crate) fn names_kb(scoped: &ScopedLibrary<'_>, kb_opt: Option<&str>, raw_id: &str) -> bool {
+    kb_opt.is_some() || has_readable_kb_prefix(scoped, raw_id)
+}
+
+fn has_readable_kb_prefix(scoped: &ScopedLibrary<'_>, raw_id: &str) -> bool {
+    fes2_model::split_entry_ref(raw_id)
+        .0
+        .is_some_and(|kb| scoped.resolve_kb_for(Some(kb), Capability::Read).is_ok())
+}
+
 /// Resolves `id`, `<kb>:<id>`, `<rel_path>.md`, or `<kb>:<rel_path>.md` inside authorized scope.
 /// Refuses duplicated IDs inside a KB with `ErrorCode::Ambiguous` listing all candidate paths.
+/// Unless `cap` is `Read`, a reference without a KB is refused while a KB that could take the write
+/// cannot be read.
 pub(crate) fn locate_entry<'a>(
     scoped: &ScopedLibrary<'a>,
     index: &SqliteIndex,
@@ -52,9 +65,7 @@ pub(crate) fn locate_entry<'a>(
     // An explicit entry ID (ADR-0042) may itself contain `:` (e.g. `draft-conductor:foo:0`).
     // Treat `<prefix>:<tail>` as a KB-qualified handle only when `<prefix>` is a readable KB;
     // otherwise resolve `raw_id` as a bare ID first, falling back to `<prefix>` resolution on miss.
-    let prefix_is_readable_kb =
-        prefix_kb.is_some_and(|pkb| scoped.resolve_kb_for(Some(pkb), Capability::Read).is_ok());
-    let (effective_kb, id_or_path) = if prefix_is_readable_kb {
+    let (effective_kb, id_or_path) = if has_readable_kb_prefix(scoped, raw_id) {
         (prefix_kb, split_tail)
     } else if kb_opt.is_some() {
         (kb_opt, raw_id)
@@ -120,6 +131,7 @@ pub(crate) fn locate_entry<'a>(
         1 => {
             let (h, paths) = matches.remove(0);
             scoped.require_capability(h.name(), cap)?;
+            scoped.require_no_unreadable_rival(h.name(), id_or_path, cap)?;
             if paths.len() == 1 {
                 Ok((h, id_or_path.to_owned(), paths[0].clone()))
             } else {
@@ -167,6 +179,7 @@ fn try_locate_by_rel_path<'a>(
         1 => {
             let (h, entry_id) = matches.remove(0);
             scoped.require_capability(h.name(), cap)?;
+            scoped.require_no_unreadable_rival(h.name(), &rel_path, cap)?;
             Ok(Some((h, entry_id, rel_path)))
         }
         _ => {
