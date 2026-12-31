@@ -12,9 +12,11 @@ use crate::meta::inline_ledger::{
     ledger_with, settle_values_already_back, settle_values_back, Change,
 };
 use crate::meta::require_supported_meta_format_for_write;
+use crate::migrate::copies::fit_records_to_copy;
 use crate::migrate::declared::{files_sharing_ledger, scan_duplicate_id_groups};
 use crate::migrate::io::{
-    copy_existing_meta_files, resolve_contained_dest_dir, write_library_toml_entries,
+    copy_existing_meta_files, resolve_contained_dest_dir, write_ledger_or_restore,
+    write_library_toml_entries, ReplacedLedgers,
 };
 use crate::migrate::walk::{collect_markdown_files, diff_label};
 use crate::migrate::DiscoveredKb;
@@ -420,6 +422,7 @@ fn inline_one_migrate_kb(
         &mut md_files,
     )?;
     md_files.sort();
+    let mut replaced = ReplacedLedgers::new();
     if !req.dry_run && !req.in_place {
         undo.create_dir_all_tracked(&dest_dir)?;
         let canon = std::fs::canonicalize(&kb.source_dir).unwrap_or_else(|_| kb.source_dir.clone());
@@ -430,7 +433,7 @@ fn inline_one_migrate_kb(
             &schema.ignore_globs,
             Some(undo),
         )?;
-        copy_existing_meta_files(&kb.source_dir, &dest_dir, undo)?;
+        replaced = copy_existing_meta_files(&kb.source_dir, &dest_dir, undo)?;
         if kb_yaml_path.is_file() {
             let raw_yaml = std::fs::read(&kb_yaml_path)
                 .map_err(|e| FesError::new(ErrorCode::IoError, e.to_string()))?;
@@ -445,7 +448,7 @@ fn inline_one_migrate_kb(
             kb,
             &schema,
             &dest_dir,
-            (&rel_pb, multi_kb, &shared),
+            (&rel_pb, multi_kb, &shared, &replaced),
             (&mut kb_inlined, outcome, undo),
         )?;
     }
@@ -463,7 +466,7 @@ fn inline_one_migrate_entry(
     kb: &DiscoveredKb,
     schema: &KbSchema,
     dest_dir: &Path,
-    (rel_pb, multi_kb, shared): (&Path, bool, &SharedIds),
+    (rel_pb, multi_kb, shared, replaced): (&Path, bool, &SharedIds, &ReplacedLedgers),
     (kb_inlined, outcome, undo): (
         &mut BTreeMap<String, usize>,
         &mut MigrateOutcome,
@@ -488,7 +491,8 @@ fn inline_one_migrate_entry(
         .and_then(serde_json::Value::as_str)
         .unwrap_or("note");
     let declared = schema.effective_meta_fields(Some(entry_type));
-    let ledger = read_meta_ledger_for_dir(&kb.source_dir, &eid_str)?;
+    let source_ledger = read_meta_ledger_bytes(&kb.source_dir, &eid_str)?;
+    let ledger = parse_meta_jsonl_bytes_tolerant(&source_ledger);
     for skipped in &ledger.skipped_lines {
         outcome.warnings.push(format!(
             "{}:{}: skipped malformed meta line {}: {}",
@@ -538,31 +542,30 @@ fn inline_one_migrate_entry(
                 format!("failed reading '{}': {e}", path.display()),
             )
         })?;
-        undo.write_file_atomic(&path, &ledger_with(&ledger, &res.ledger_records)?)?;
+        if !req.in_place {
+            fit_records_to_copy(&mut res.ledger_records, &ledger, &source_ledger)?;
+        }
+        let bytes = ledger_with(&ledger, &res.ledger_records)?;
+        write_ledger_or_restore(&path, &bytes, replaced, undo)?;
     }
     Ok(())
 }
 
 /// Reads the ledger of the entry `eid_str` in the KB at `kb_dir`; empty when there is none.
-pub(crate) fn read_meta_ledger_for_dir(
-    kb_dir: &Path,
-    eid_str: &str,
-) -> Result<fes2_model::ParsedMetaLedger, FesError> {
+pub(crate) fn read_meta_ledger_bytes(kb_dir: &Path, eid_str: &str) -> Result<Vec<u8>, FesError> {
     let Ok(eid) = EntryId::parse_lenient(eid_str) else {
-        return Ok(fes2_model::ParsedMetaLedger::default());
+        return Ok(Vec::new());
     };
     let meta_path = kb_dir
         .join(".kb")
         .join("meta")
         .join(eid.encoded_meta_filename());
     if fes2_index::stored_case_variant(&meta_path).is_some() {
-        return Ok(fes2_model::ParsedMetaLedger::default());
+        return Ok(Vec::new());
     }
     match std::fs::read(&meta_path) {
-        Ok(raw) => Ok(parse_meta_jsonl_bytes_tolerant(&raw)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            Ok(fes2_model::ParsedMetaLedger::default())
-        }
+        Ok(raw) => Ok(raw),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(err) => Err(FesError::new(
             ErrorCode::IoError,
             format!("failed reading '{}': {err}", meta_path.display()),

@@ -79,6 +79,8 @@ mod meta_symlink_utf8;
 mod meta_tolerant_and_delete_boundary;
 #[path = "../migrate.rs"]
 mod migrate;
+#[path = "../migrate_appends_to_ledgers.rs"]
+mod migrate_appends_to_ledgers;
 #[path = "../migrate_changed_whole_field.rs"]
 mod migrate_changed_whole_field;
 #[path = "../migrate_meta_ux.rs"]
