@@ -8,7 +8,7 @@ use crate::authz::ScopedLibrary;
 use crate::files::copy::copy_non_entry_files;
 use crate::files::lock::KbWriteLock;
 use crate::library::KbHandle;
-use crate::meta::file_fields::FileFields;
+use crate::meta::file_fields::{set_fields_keeping_times, FileFields};
 use crate::meta::inline_ledger::{
     ledger_with, settle_values_already_back, settle_values_back, Change,
 };
@@ -30,9 +30,9 @@ use fes2_index::SqliteIndex;
 use fes2_model::{
     compute_field_value_hash, live_meta_records, parse_meta_jsonl_bytes_tolerant, Capability,
     EntryId, ErrorCode, FesError, KbSchema, MetaFieldDecl, MetaInlineOutcome, MetaInlineRequest,
-    MetaRebuildDiagnostic, MetaRecord, MigrateOutcome, MigrateRequest, PatchOp,
+    MetaRebuildDiagnostic, MetaRecord, MigrateOutcome, MigrateRequest,
 };
-use fes2_patch::{apply_patch_ops, parse_entry_lenient, render_unified_diff};
+use fes2_patch::{parse_entry_lenient, render_unified_diff};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -82,20 +82,20 @@ pub fn inline_entry_markdown(
         ledger.extend(already_back);
         let mut base = file.clone();
         restore_mappings_removed_by_migrate(&mut base, &ledger, declared)?;
-        let mut ops = Vec::new();
+        let mut back = Vec::new();
         for (field, val) in base.rebuild(&ledger, declared).fields {
             if base.get(&field) != Some(&val) {
                 inlined_fields.insert(field.clone());
-                ops.push(PatchOp::Set { field, value: val });
+                back.push((field, val));
             }
         }
-        if ops.is_empty() {
+        if back.is_empty() {
             break;
         }
-        let patched = apply_patch_ops(&res.content, &ops)?;
-        res.changed |= patched.changed;
-        res.content = patched.content;
-        file = read(&res.content)?;
+        let (content, after) = set_fields_keeping_times(&res.content, &file, back, &read)?;
+        res.changed |= content != res.content;
+        res.content = content;
+        file = after;
         let settled = settle_values_back(&base, &file, Change::Ahead, &ledger, declared);
         ledger.extend(settled);
     }

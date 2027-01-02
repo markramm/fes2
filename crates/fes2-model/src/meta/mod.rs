@@ -20,14 +20,6 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
-/// Starts the id of a record that `fes` wrote to give again what the one in its `supersedes` gave.
-pub const RESTATED_ID_PREFIX: &str = "m-rst-";
-
-/// `true` for a record that gives again what the one in its `supersedes` gave.
-pub fn is_restatement(rec: &MetaRecord) -> bool {
-    rec.id.starts_with(RESTATED_ID_PREFIX)
-}
-
 /// The kinds of append-only record kept in `.kb/meta/<encoded-id>.jsonl`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,

@@ -97,9 +97,9 @@ pub use meta::rebuild::{
     RebuiltMetaFields, SkippedMetaLine,
 };
 pub use meta::{
-    is_restatement, MetaAnchorTarget, MetaIngestProvisoRequest, MetaInlineOutcome,
-    MetaInlineRequest, MetaKind, MetaRecord, MetaStaleDiffOutcome, MetaStaleDiffRequest,
-    ProvisoIngestMode, StaleAnchorDiff, StaleDiffRecord, VerificationStatus, RESTATED_ID_PREFIX,
+    MetaAnchorTarget, MetaIngestProvisoRequest, MetaInlineOutcome, MetaInlineRequest, MetaKind,
+    MetaRecord, MetaStaleDiffOutcome, MetaStaleDiffRequest, ProvisoIngestMode, StaleAnchorDiff,
+    StaleDiffRecord, VerificationStatus,
 };
 pub use outcome::{
     BrokenLinkBreakdown, BrokenLinkClassification, CacheGcEntry, CacheGcOutcome, EntryHit,

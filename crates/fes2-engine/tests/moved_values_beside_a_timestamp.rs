@@ -184,8 +184,7 @@ fn every_view_gives_the_value_of_a_mapping_until_the_time_changes() {
     kb.assert_nothing_stale();
 }
 
-/// Inline writes the whole list or mapping again, which puts the time in quotes and so changes its
-/// hash. What it did not write back must stay in force.
+/// Inline writes the whole list or mapping again. What it did not write back must stay in force.
 #[test]
 fn inline_keeps_the_other_records_beside_the_time_in_force() {
     let fields = format!(
@@ -359,4 +358,74 @@ fn a_record_the_file_overrides_stays_history_when_its_item_is_rewritten() {
     );
     assert!(got.kb_meta.unwrap().stale.is_empty());
     assert!(!claims(&kb)[1].verification.stale);
+}
+
+/// Inline writes the whole list again. Every time in it stays the value it was, so each item keeps
+/// its hash, and what was said about `c2` or the whole list still holds.
+#[test]
+fn inline_keeps_a_plain_time_plain_and_every_check_as_it_was() {
+    let quoted = format!("  - id: c3\n    assertion: \"{LATER}\"\n    at: \"{AT}\"\n");
+    let list = format!("{}{}{quoted}", claim("c1", ""), claim("c2", ""));
+    let flow = format!("{{id: c1, at: {AT}}}, {{id: c2, at: {AT}}}, {{id: c3, at: \"{AT}\"}}");
+    for fields in [format!("claims:\n{list}"), format!("claims: [{flow}]\n")] {
+        let kb = Kb::new(&["claims[].outcome"], &fields);
+        let hashed = || {
+            let raw = kb.file();
+            parse_yaml_to_jcs_json(raw.split("---").nth(1).unwrap()).unwrap()["claims"].clone()
+        };
+        let before = hashed();
+        let said = |id: &str, item: usize, verdict: &str, data: Value| {
+            let hash = compute_item_value_hash("claims", &before[item]).unwrap();
+            let mut rec = record(id, "claims", hash, data);
+            rec["kind"] = json!("verification");
+            rec["verdict"] = json!(verdict);
+            rec["source_ref"] = json!("https://example.org/source");
+            rec["data"]["source_key"] = json!("claims");
+            rec["data"]["item_id"] = before[item]["id"].clone();
+            rec
+        };
+        let whole = compute_field_value_hash("claims", &before).unwrap();
+        kb.write_ledger(&[
+            said("r-1", 0, "verified", json!({"outcome": "verified"})),
+            said("r-2", 1, "wrong", json!({"read": "cached"})),
+            said("r-3", 1, "verified", json!({})),
+            said("r-4", 2, "verified", json!({"outcome": "verified"})),
+            record("r-5", "claims", whole, json!({})),
+        ]);
+        let challenges = kb.get().epistemic.open_challenges;
+        let about_c2 = claims(&kb).remove(1).verification;
+        assert!(!about_c2.stale, "{about_c2:?}");
+
+        kb.inline();
+        let mut want = before.clone();
+        want[0]["outcome"] = json!("verified");
+        want[2]["outcome"] = json!("verified");
+        assert_eq!(hashed(), want, "{}", kb.file());
+        assert_eq!(kb.records().len(), 6, "only a marker:\n{}", kb.ledger());
+        assert_eq!(claims(&kb).remove(1).verification, about_c2);
+        assert_eq!(kb.get().epistemic.open_challenges, challenges);
+        let current = kb.get().kb_meta.unwrap().current;
+        assert!(current.contains(&"r-5".to_owned()), "{current:?}");
+        kb.assert_nothing_stale();
+    }
+}
+
+/// The entry file is written first. A run that stops there leaves values for the next one to mark.
+#[test]
+fn an_inline_that_stopped_before_the_ledger_is_finished_by_the_next() {
+    let moved = "    outcome: verified\n    read: fetched\n";
+    let fields = format!("claims:\n{}", claim("c1", moved));
+    let kb = Kb::new(&["claims[].outcome", "claims[].read"], &fields);
+    let before = frontmatter(&kb.file());
+    kb.migrate();
+    let ledger = kb.ledger();
+    kb.declare(&["claims[].outcome"]);
+    kb.inline();
+    std::fs::write(kb.root.join(".kb/meta/n1.jsonl"), ledger).unwrap();
+    let out = kb.inline();
+    assert!(out.stale_records.is_empty(), "{out:?}");
+    assert_eq!(kb.records().len(), 3, "{}", kb.ledger());
+    kb.declare(&["claims[].outcome", "claims[].read"]);
+    kb.inline();
+    assert_eq!(frontmatter(&kb.file()), before);
 }

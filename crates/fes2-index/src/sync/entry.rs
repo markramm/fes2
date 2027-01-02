@@ -309,10 +309,9 @@ fn tally_meta_signals(
 ) -> (i64, i64, i64, i64, i64) {
     let active_verifs =
         crate::epistemic::active_verification_indices_with_kbs(records, policy, Some(known_kbs));
-    // A restated record is counted in place of the one it copies.
     let resolved_superseded_ids: BTreeSet<&str> = records
         .iter()
-        .filter(|r| r.resolved || fes2_model::is_restatement(r))
+        .filter(|r| r.resolved)
         .filter_map(|r| r.supersedes.as_deref())
         .collect();
     let mut verified = 0i64;

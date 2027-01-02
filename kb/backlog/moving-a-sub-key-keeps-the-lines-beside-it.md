@@ -20,7 +20,7 @@ tags:
 When `fes migrate` or `fes meta inline` changes a mapping, it writes the whole mapping again, with each timestamp in quotes:
 
 - `fes migrate` with `provenance.a` declared turns `at: 2026-01-01T10:00:00+02:00` into `at: "2026-01-01T08:00:00Z"`, so the offset is lost too.
-- `fes meta inline` turns it into `at: "2026-01-01T10:00:00+02:00"`. That is a different value: a quoted time is hashed as written and a plain one in UTC, so a check of the mapping made before goes stale.
+- `fes meta inline` did the same until `moved-values-beside-a-timestamp-cannot-be-restored`. It now leaves such a timestamp plain, but still puts a plain date or a timestamp without an offset in quotes.
 
 Both also sort the keys of the mapping. Found in the work on `kb-meta-hashes-fields-as-meta-verify-does`. It is older than that change.
 

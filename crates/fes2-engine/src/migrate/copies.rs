@@ -5,11 +5,12 @@
 //! in the output too. Where something there retired or changed one, a new record gives it again.
 //! A record that stands in for one of the source is retired with it.
 
-use crate::meta::inline_ledger::{end_last_line, inlined_marker, source_key, unused_id};
+use crate::meta::inline_ledger::{
+    end_last_line, inlined_marker, is_restatement, source_key, unused_id, RESTATED_ID_PREFIX,
+};
 use crate::migrate::merge::{data_in_shared_shape, is_same_move, live_ids, slots, Slot};
 use fes2_model::{
-    is_inlined_marker, is_restatement, live_meta_records, parse_meta_jsonl_bytes_tolerant,
-    FesError, MetaRecord, RESTATED_ID_PREFIX,
+    is_inlined_marker, live_meta_records, parse_meta_jsonl_bytes_tolerant, FesError, MetaRecord,
 };
 use fes2_patch::encode_meta_jsonl_line;
 use serde_json::Value;
