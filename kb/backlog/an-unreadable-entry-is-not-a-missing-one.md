@@ -6,8 +6,8 @@ summary: "`fes get river` answers NOT_FOUND when river's file has broken frontma
 effort: S
 kind: bug
 priority: high
-rank: 0
-status: proposed
+rank: 3
+status: accepted
 touches:
   - fes2-engine
   - fes2-model
@@ -41,6 +41,12 @@ When an id is not found, look at the files that could not be indexed. If one may
 If a skipped file's id cannot be read at all, a plain `NOT_FOUND` stays, with a note that some files could not be read.
 
 **For the maintainer:** a new error code, `ENTRY_UNREADABLE`, as in Pyrite, or `NOT_FOUND` with a hint. *Recommended:* the new code. A script can act on it, and the two tools then agree. It is an addition to the public error list.
+
+## Decision
+
+By the maintainer on 2027-01-02: add the code `ENTRY_UNREADABLE`, as in Pyrite, for every cause (refused YAML, a syntax error, a duplicate key, bad UTF-8). ADR-0001 promises `UNSAFE_YAML_CONSTRUCT` for `patch` and needs a line on this.
+
+Commit `e67369c` on the branch of draft PR #91 already names the file and the reason, with other codes. Start from it on a new branch from `main`, and take nothing from `experiments/`. See point 3 of the review on that PR. Do this after [[patch-fixes-from-pr-91-without-the-experiment]].
 
 ## Acceptance Criteria
 
