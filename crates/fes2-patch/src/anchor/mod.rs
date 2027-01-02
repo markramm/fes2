@@ -273,15 +273,7 @@ pub fn compute_target_hash_with_data(
                 ));
             };
             if let (Some(item_key), Some(items)) = (extract_data_item_id(data), val.as_array()) {
-                let Some(matched) = items.iter().find(|it| {
-                    fes2_model::extract_list_item_key(name, it).as_deref() == Some(&item_key)
-                }) else {
-                    return Err(FesError::new(
-                        ErrorCode::NotFound,
-                        format!("cannot anchor to missing item '{item_key}' in field '{name}'"),
-                    ));
-                };
-                return fes2_model::compute_item_value_hash(name, matched);
+                return compute_keyed_item_hash(name, items, &item_key, data);
             }
             fes2_model::compute_field_value_hash(name, &val)
         }
@@ -290,6 +282,80 @@ pub fn compute_target_hash_with_data(
             Ok(compute_sha256_hex(normalized.as_bytes()))
         }
     }
+}
+
+/// Hashes the item of the list `field` that has the key `item_key`. When several items that differ
+/// have it, `data.source_index` must pick one of them: a check of one is not a check of another.
+fn compute_keyed_item_hash(
+    field: &str,
+    items: &[serde_json::Value],
+    item_key: &str,
+    data: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<String, FesError> {
+    let hash = |i: usize| fes2_model::compute_item_value_hash(field, &items[i]);
+    let with_key: Vec<usize> = (0..items.len())
+        .filter(|&i| {
+            fes2_model::extract_list_item_key(field, &items[i]).as_deref() == Some(item_key)
+        })
+        .collect();
+    let Some(&first) = with_key.first() else {
+        return Err(FesError::new(
+            ErrorCode::NotFound,
+            format!("cannot anchor to missing item '{item_key}' in field '{field}'"),
+        ));
+    };
+    let index = data.get("source_index").and_then(serde_json::Value::as_u64);
+    refuse_index_of_item_with_id(field, items, item_key, index)?;
+    if with_key.len() == 1 {
+        return hash(first);
+    }
+    if let Some(&picked) = with_key.iter().find(|&&i| u64::try_from(i).ok() == index) {
+        return hash(picked);
+    }
+    let first_hash = hash(first)?;
+    if with_key
+        .iter()
+        .all(|&i| hash(i).is_ok_and(|h| h == first_hash))
+    {
+        return Ok(first_hash);
+    }
+    let places: Vec<String> = with_key.iter().map(ToString::to_string).collect();
+    let places = places.join(", ");
+    Err(FesError::new(
+        ErrorCode::MetaItemUnmatched,
+        format!("several items in '{field}' have the key '{item_key}' and differ (at {places})"),
+    )
+    .with_suggestion(format!(
+        "Set data.source_index to the position of the item you mean ({places}, counted from 0), or give each item its own 'id:'."
+    )))
+}
+
+/// Refuses an `index` that points at a source with the URL `item_key` and an `id:` of its own. The
+/// `id:` is its key, so the URL names another source and the request contradicts itself.
+fn refuse_index_of_item_with_id(
+    field: &str,
+    items: &[serde_json::Value],
+    item_key: &str,
+    index: Option<u64>,
+) -> Result<(), FesError> {
+    let item = index
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| items.get(i))
+        .filter(|_| field.eq_ignore_ascii_case("sources"));
+    let id = item
+        .filter(|it| fes2_model::extract_source_ref(it).as_deref() == Some(item_key))
+        .and_then(fes2_model::extract_item_id)
+        .filter(|id| id != item_key);
+    let Some(id) = id else {
+        return Ok(());
+    };
+    Err(FesError::new(
+        ErrorCode::MetaItemUnmatched,
+        format!("data.source_index points at the item '{id}' in '{field}', which '{item_key}' does not name because it has an 'id:'"),
+    )
+    .with_suggestion(format!(
+        "Set data.item_id to '{id}' if you mean that item, or correct data.source_index."
+    )))
 }
 
 /// Extracts the bounded anchored text snapshot for `target` inside `doc`.

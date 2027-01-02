@@ -3,8 +3,8 @@
 use crate::meta::inline_ledger::{restate_changed_mappings, source_key, unused_id, Change};
 use fes2_model::{
     closed_split_keys_for_field, extract_record_item_key, live_meta_records, mapping_record_data,
-    rebuild_kb_meta, rebuild_meta_fields, MappingRecord, MetaFieldDecl, MetaRecord,
-    ParsedMetaLedger,
+    rebuild_kb_meta, rebuild_meta_fields, same_record_item, MappingRecord, MetaFieldDecl,
+    MetaRecord, ParsedMetaLedger,
 };
 use fes2_patch::parse_entry_lenient;
 use serde_json::Value;
@@ -65,7 +65,8 @@ pub(crate) fn whole_field_reads_back(
 }
 
 /// Adds each record of `incoming` that no record in force already stands for. One that is in force
-/// under another hash is superseded. `ids` holds the ids used in the ledger before `existing`.
+/// under another hash, or that a later record of the same item follows, is superseded. `ids` holds
+/// the ids used in the ledger before `existing`.
 fn append_moves(
     existing: &mut Vec<MetaRecord>,
     incoming: &[MetaRecord],
@@ -90,19 +91,39 @@ fn append_moves(
 
     for rec in incoming {
         let mut new = rec.clone();
-        let same = reusable
-            .iter()
-            .position(|&pos| is_same_move(&existing[pos], rec));
+        let same = reusable.iter().position(|&pos| {
+            is_same_move(&existing[pos], rec)
+                && !existing[pos + 1..]
+                    .iter()
+                    .any(|later| live.contains(&later.id) && gives_same_item(later, rec))
+        });
         if let Some(at) = same {
             let held = &existing[reusable.remove(at)];
             if rec.value_hash.is_none() || held.value_hash == rec.value_hash {
                 continue;
             }
             new.supersedes = Some(held.id.clone());
+        } else if let Some(held) = existing
+            .iter()
+            .rev()
+            .find(|r| live.contains(&r.id) && is_same_move(r, rec) && gives_same_item(r, rec))
+        {
+            // A later record follows it. The link lets another copy of the ledger retire both.
+            new.supersedes = Some(held.id.clone());
         }
         new.id = unused_id(&mut ids, new.id);
         existing.push(new);
     }
+}
+
+/// `true` when both give values for one list item. They can name it in different ways, which
+/// [`slots`] cannot see: Pyrite names a source only by its URL, also when it has an `id:`.
+fn gives_same_item(a: &MetaRecord, b: &MetaRecord) -> bool {
+    source_key(a).is_some_and(|field| {
+        source_key(b) == Some(field)
+            && !closed_split_keys_for_field(field).is_empty()
+            && same_record_item(field, a, b)
+    })
 }
 
 /// The value a record gives, for records where a later one replaces an earlier one.
