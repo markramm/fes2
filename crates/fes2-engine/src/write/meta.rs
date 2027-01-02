@@ -7,6 +7,7 @@
 //!   split sub-keys.
 //! - Items whose JCS `sha256:` hash changed have old check keys moved out into a stale meta
 //!   record in `.kb/meta/<encoded>.jsonl` with a reported warning.
+//! - A check value copied from a record that is no longer in force is not written (`meta_copies`).
 //! - Existing items with meta that are missing from the incoming payload, or ambiguous same-key
 //!   duplicates without explicit `id:`, are refused with `ErrorCode::MetaItemUnmatched`.
 //!
@@ -16,11 +17,13 @@ use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use crate::meta::{append_meta_record_line, next_meta_record_id};
 use crate::read::read_meta_with_status;
+use crate::write::meta_copies::{drop_copied_checks, BeforePatch};
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     closed_split_keys_for_field, compute_item_value_hash, extract_item_id, extract_list_item_key,
-    extract_record_item_key, extract_source_ref, EntryId, EpistemicState, ErrorCode, FesError,
-    MetaFieldDecl, MetaKind, MetaRecord, PatchOp, VerificationStatus,
+    extract_record_item_key, extract_source_ref, find_record_item, live_meta_records, EntryId,
+    EpistemicState, ErrorCode, FesError, ItemKeys, MetaFieldDecl, MetaKind, MetaRecord, PatchOp,
+    RecordItem, VerificationStatus,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,26 +79,34 @@ pub(crate) fn reconcile_patch_split_meta(
             reconciled_ops.push(op.clone());
             continue;
         }
-        let Some(Value::Array(existing_items)) = before_fields.get(field) else {
-            reconciled_ops.push(op.clone());
-            continue;
+        let existing_items = before_fields
+            .get(field)
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        let mut updated_val = if existing_items.is_empty() {
+            value.clone()
+        } else {
+            reconcile_list_field_set(
+                &ListReconcileCtx {
+                    field,
+                    actor,
+                    split_keys: &split_keys,
+                    field_meta_keys: &field_meta_keys,
+                    items_of_records: &items_of_records(field, existing_items, &active_records),
+                },
+                existing_items,
+                value,
+                &mut stale_records,
+                &mut warnings,
+            )?
         };
-        if existing_items.is_empty() {
-            reconciled_ops.push(op.clone());
-            continue;
-        }
-        let updated_val = reconcile_list_field_set(
-            &ListReconcileCtx {
-                field,
-                actor,
-                split_keys: &split_keys,
-                field_meta_keys: &field_meta_keys,
-            },
-            existing_items,
-            value,
-            &mut stale_records,
-            &mut warnings,
-        )?;
+        let before = BeforePatch {
+            field,
+            split_keys: &split_keys,
+            items: existing_items,
+            records: &active_records,
+        };
+        drop_copied_checks(&before, &mut updated_val, &mut warnings)?;
         reconciled_ops.push(PatchOp::Set {
             field: field.clone(),
             value: updated_val,
@@ -138,13 +149,7 @@ fn collect_protected_split_keys(
 
 fn collect_active_item_meta_keys(field: &str, records: &[MetaRecord]) -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
-    let field_target = format!("field:{field}");
-    for rec in records {
-        let matches_field = rec.data.get("source_key").and_then(Value::as_str) == Some(field)
-            || rec.target == field_target;
-        if !matches_field {
-            continue;
-        }
+    for rec in records.iter().filter(|r| is_record_of_field(field, r)) {
         if let Some(k) = extract_record_item_key(field, rec) {
             keys.insert(k);
         }
@@ -152,11 +157,18 @@ fn collect_active_item_meta_keys(field: &str, records: &[MetaRecord]) -> BTreeSe
     keys
 }
 
+pub(crate) fn is_record_of_field(field: &str, rec: &MetaRecord) -> bool {
+    rec.data.get("source_key").and_then(Value::as_str) == Some(field)
+        || rec.target.strip_prefix("field:") == Some(field)
+}
+
 struct ListReconcileCtx<'a> {
     field: &'a str,
     actor: &'a str,
     split_keys: &'a BTreeSet<String>,
     field_meta_keys: &'a BTreeSet<String>,
+    /// The existing items a record in force is about, by the rule the readers use.
+    items_of_records: &'a BTreeSet<usize>,
 }
 
 fn reconcile_list_field_set(
@@ -167,7 +179,11 @@ fn reconcile_list_field_set(
     warnings: &mut Vec<String>,
 ) -> Result<Value, FesError> {
     let Value::Array(incoming_items) = incoming_val else {
-        if existing_items.iter().any(|it| item_has_meta(ctx, it)) {
+        if existing_items
+            .iter()
+            .enumerate()
+            .any(|(i, it)| item_has_meta(ctx, i, it))
+        {
             return Err(FesError::new(
                 ErrorCode::MetaItemUnmatched,
                 format!(
@@ -187,7 +203,7 @@ fn reconcile_list_field_set(
     let mut updated_incoming = incoming_items.clone();
 
     for (e_idx, e_item) in existing_items.iter().enumerate() {
-        let has_meta = item_has_meta(ctx, e_item);
+        let has_meta = item_has_meta(ctx, e_idx, e_item);
         if !has_meta {
             continue;
         }
@@ -269,11 +285,11 @@ fn check_duplicate_keys(
     incoming_items: &[Value],
 ) -> Result<(), FesError> {
     let mut existing_counts: BTreeMap<String, (usize, bool)> = BTreeMap::new();
-    for item in existing_items {
+    for (idx, item) in existing_items.iter().enumerate() {
         if let Some(k) = effective_match_key(ctx.field, item) {
             let entry = existing_counts.entry(k).or_insert((0, false));
             entry.0 += 1;
-            if item_has_meta(ctx, item) {
+            if item_has_meta(ctx, idx, item) {
                 entry.1 = true;
             }
         }
@@ -347,7 +363,10 @@ fn reconcile_matched_item(
 
     // Value changed: strip ALL declared split keys from incoming payload unconditionally
     // (prevents writing stale check keys back after a --with-meta-fields read + edit).
-    if let Some(inc_obj) = inc_item.as_object_mut() {
+    // When only a record that names the URL protects the item, `drop_copied_checks` drops the
+    // copies and leaves new values.
+    let has_own_meta = item_has_own_meta(ctx, matched.existing);
+    if let Some(inc_obj) = inc_item.as_object_mut().filter(|_| has_own_meta) {
         for sk in ctx.split_keys {
             inc_obj.remove(sk);
         }
@@ -481,7 +500,12 @@ fn build_stale_split_record(
     }
 }
 
-fn item_has_meta(ctx: &ListReconcileCtx<'_>, item: &Value) -> bool {
+fn item_has_meta(ctx: &ListReconcileCtx<'_>, idx: usize, item: &Value) -> bool {
+    ctx.items_of_records.contains(&idx) || item_has_own_meta(ctx, item)
+}
+
+/// `true` when the item has a check in the file, or a record names it by its own key.
+fn item_has_own_meta(ctx: &ListReconcileCtx<'_>, item: &Value) -> bool {
     if !extract_in_file_split_keys(item, ctx.split_keys).is_empty() {
         return true;
     }
@@ -498,7 +522,30 @@ fn item_has_meta(ctx: &ListReconcileCtx<'_>, item: &Value) -> bool {
     false
 }
 
-fn effective_match_key(field: &str, item: &Value) -> Option<String> {
+/// The indexes of the `items` that a record in force is about, also when it names a source with an
+/// `id:` only by its URL. A record whose item changed counts for every item with its key: a caller
+/// may still hold the values it gave before the edit, and they must not be written back.
+fn items_of_records(field: &str, items: &[Value], records: &[MetaRecord]) -> BTreeSet<usize> {
+    let keys: Vec<ItemKeys> = items.iter().map(|it| ItemKeys::of(field, it)).collect();
+    let hashes: Vec<Option<String>> = items
+        .iter()
+        .map(|it| compute_item_value_hash(field, it).ok())
+        .collect();
+    live_meta_records(records)
+        .into_iter()
+        .filter(|r| is_record_of_field(field, r))
+        .flat_map(|r| {
+            let has_hash = |i: usize| r.value_hash.is_some() && hashes[i] == r.value_hash;
+            match find_record_item(field, r, &keys, has_hash) {
+                RecordItem::Found(i) => vec![i],
+                RecordItem::Changed(with_key) | RecordItem::Duplicates(with_key) => with_key,
+                RecordItem::NoKey | RecordItem::Missing => Vec::new(),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn effective_match_key(field: &str, item: &Value) -> Option<String> {
     if field.eq_ignore_ascii_case("sources") {
         extract_item_id(item).or_else(|| extract_list_item_key(field, item))
     } else {
