@@ -215,17 +215,21 @@ fn restate_item_rests(
     live: &[&MetaRecord],
 ) -> Vec<MetaRecord> {
     let (old, new) = (before.item_hashes(field), after.item_hashes(field));
+    let items = before.get(field).and_then(Value::as_array);
+    let keys: Vec<ItemKeys> = items
+        .into_iter()
+        .flatten()
+        .map(|it| ItemKeys::of(field, it))
+        .collect();
     let mut out = Vec::new();
     for (pos, rec) in live.iter().enumerate() {
         let at = back.get(rec.id.as_str()).filter(|at| at.field == field);
         let Some(idx) = at.and_then(|at| at.item_index) else {
             continue;
         };
-        let (Some(item), Some(old_hashes), Some(new_hashes)) = (
-            after.get(field).and_then(|v| v.get(idx)),
-            old.get(idx),
-            new.get(idx),
-        ) else {
+        let (Some(item), Some(new_hashes)) =
+            (after.get(field).and_then(|v| v.get(idx)), new.get(idx))
+        else {
             continue;
         };
         let hash = if holds_one_of(rec, new_hashes) {
@@ -233,13 +237,13 @@ fn restate_item_rests(
         } else {
             new_hashes.first()
         };
-        let keys = [ItemKeys::of(field, item)];
-        // A restatement goes to the end of the ledger, so it must not outrank a later record.
+        // A restatement goes to the end of the ledger, so it must not outrank a later record. One
+        // that readers cannot tie to a single item gives no value, so it does not count.
         let given_later = |sub: &str| {
             live[pos + 1..].iter().any(|r| {
                 source_key(r) == Some(field)
-                    && find_record_item(field, r, &keys, |_| holds_one_of(r, old_hashes))
-                        == RecordItem::Found(0)
+                    && find_record_item(field, r, &keys, |i| holds_one_of(r, &old[i]))
+                        == RecordItem::Found(idx)
                     && r.data.get(sub).is_some_and(|v| !v.is_null())
             })
         };

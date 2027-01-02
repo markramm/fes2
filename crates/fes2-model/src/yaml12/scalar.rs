@@ -220,7 +220,7 @@ fn is_yaml12_float_lexeme(raw: &str) -> bool {
 }
 
 /// Parses a plain unquoted ISO-8601 datetime (`YYYY-MM-DD[Tt ]HH:MM:SS(.frac)?(Z|z|[+-]HH:?MM)?`).
-fn parse_plain_iso8601_datetime(raw: &str) -> Result<Option<String>, Yaml12Error> {
+pub(crate) fn parse_plain_iso8601_datetime(raw: &str) -> Result<Option<String>, Yaml12Error> {
     let bytes = raw.as_bytes();
     if bytes.len() < 19 || bytes[4] != b'-' || bytes[7] != b'-' {
         return Ok(None);

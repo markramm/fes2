@@ -5,6 +5,7 @@
 //! now, so either one lets the record's values attach. See ADR-0055 §3.2.
 
 use crate::jcs::{compute_field_value_hash, compute_item_value_hash};
+use crate::yaml12::scalar::parse_plain_iso8601_datetime;
 use serde_json::Value;
 
 /// Gives the value of a field, or of a dotted path, as `fes meta verify` hashes it: read from the
@@ -42,4 +43,27 @@ pub fn item_value_hashes(
             hashes
         })
         .collect()
+}
+
+/// The hash of `item` with each string that is a timestamp with an offset in UTC. Two items that
+/// differ only in how a time is written, or in quotes around it, have the same one.
+///
+/// No reader takes a value by this hash: a quoted time is another value than a plain one.
+pub fn item_hash_with_times_in_utc(field: &str, item: &Value) -> Option<String> {
+    let mut item = item.clone();
+    times_to_utc(&mut item);
+    compute_item_value_hash(field, &item).ok()
+}
+
+fn times_to_utc(value: &mut Value) {
+    match value {
+        Value::String(text) if text.is_ascii() => {
+            if let Ok(Some(utc)) = parse_plain_iso8601_datetime(text) {
+                *text = utc;
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(times_to_utc),
+        Value::Object(map) => map.values_mut().for_each(times_to_utc),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
 }

@@ -6,8 +6,9 @@
 
 use crate::write::meta::effective_match_key;
 use fes2_model::{
-    compute_item_value_hash, extract_source_ref, find_record_item, jcs_serialize,
-    live_meta_records, may_be_about, ErrorCode, FesError, ItemKeys, MetaRecord, RecordItem,
+    compute_item_value_hash, extract_source_ref, find_record_item, item_hash_with_times_in_utc,
+    jcs_serialize, live_meta_records, may_be_about, ErrorCode, FesError, ItemKeys, MetaRecord,
+    RecordItem,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -263,19 +264,32 @@ fn hashes_of_new(before: &BeforePatch<'_>, item: &Value) -> Vec<String> {
 }
 
 /// Returns a function that finds the one item with a record's key and content.
+///
+/// A patch writes a plain time in quotes, and then no item has the hash of the record. The caller
+/// did not change that time, so an item that differs only in the form of its times is found too,
+/// when no item has the hash itself.
 fn item_finder<'a>(
     field: &'a str,
     items: &[Value],
     hashes: Vec<Vec<String>>,
 ) -> impl Fn(&MetaRecord) -> Option<usize> + use<'a> {
     let keys: Vec<ItemKeys> = items.iter().map(|it| ItemKeys::of(field, it)).collect();
+    let in_utc: Vec<Option<String>> = items
+        .iter()
+        .map(|it| item_hash_with_times_in_utc(field, it))
+        .collect();
     move |rec| {
         let has_hash = |i: usize| {
             rec.value_hash
                 .as_ref()
                 .is_some_and(|h| hashes[i].contains(h))
         };
-        match find_record_item(field, rec, &keys, has_hash) {
+        let has_hash_in_utc = |i: usize| rec.value_hash.is_some() && in_utc[i] == rec.value_hash;
+        let mut found = find_record_item(field, rec, &keys, has_hash);
+        if matches!(found, RecordItem::Changed(_)) {
+            found = find_record_item(field, rec, &keys, has_hash_in_utc);
+        }
+        match found {
             RecordItem::Found(i) => Some(i),
             RecordItem::NoKey
             | RecordItem::Missing

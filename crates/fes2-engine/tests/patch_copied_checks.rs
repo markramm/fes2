@@ -534,4 +534,22 @@ fn a_check_beside_a_timestamp_with_an_offset_is_in_force_for_an_unedited_item() 
             [(json!("changed"), None), (json!("B"), bob.clone())]
         );
     }
+    // The first patch put the time in quotes. Going back to the checked content keeps the check.
+    for _ in 0..2 {
+        set_sources(&kb, list.clone()).unwrap();
+    }
+    assert_eq!(checks(&kb)[0], (json!("A"), Some(json!("ann"))));
+
+    // The same after a patch from a list that was read without the checks.
+    let (kb, list) = start();
+    let mut bare = list.clone();
+    for item in bare.as_array_mut().unwrap() {
+        item.as_object_mut()
+            .unwrap()
+            .retain(|k, _| !k.starts_with("verified"));
+    }
+    set_sources(&kb, bare).unwrap();
+    set_sources(&kb, list).unwrap();
+    let want = [(json!("A"), Some(json!("ann"))), (json!("B"), bob)];
+    assert_eq!(checks(&kb), want);
 }
