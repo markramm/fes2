@@ -6,8 +6,8 @@ summary: "A script cannot tell from lint whether the KB it named is the one that
 effort: M
 kind: feature
 priority: high
-rank: 0
-status: proposed
+rank: 4
+status: accepted
 touches:
   - fes2-engine
   - fes2-surfaces
@@ -41,6 +41,15 @@ From an uncoached first-use test on 2026-12-29. The task was a nightly script th
 - Should an empty KB fail? The proposal says yes when the folder is named, and leaves plain `fes lint` as it is.
 - Should `create` print the same note, or refuse, when `-C` names a folder that is not the KB's root?
 - Exit codes: reuse documented ones, and list all of them in `lint --help`, which now lists only 1 and 5.
+
+## Decision
+
+By the maintainer on 2027-01-02:
+
+- A named folder whose KB is empty fails. Plain `fes lint` stays as it is.
+- `create` prints the same note about which KB is used. It does not refuse.
+
+Exit codes: reuse documented ones, and list them all in `lint --help`.
 
 ## Acceptance Criteria
 

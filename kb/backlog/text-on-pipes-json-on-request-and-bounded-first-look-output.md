@@ -6,8 +6,8 @@ summary: "Agents pipe to grep/head/tail; auto-JSON on a pipe breaks that. Defaul
 effort: M
 kind: feature
 priority: high
-rank: 0
-status: proposed
+rank: 5
+status: accepted
 touches:
   - fes2-surfaces
 tracks:
@@ -33,7 +33,7 @@ Decided by the maintainer, 2026-12-23 (from the 12-23 engine review).
 3. `orient`, `queue board` and other first-look commands are bounded by default (counts plus the top items), with a one-line hint naming the flag that shows more.
 4. A public default change: say so in the changelog, and keep the old behaviour reachable by flag or env for one release.
 
-## Acceptance
+## Acceptance Criteria
 - [ ] `fes get x | grep '^#'` prints the headings.
 - [ ] With the env var set, every command's stdout parses as JSON; without it, none switches format because of a pipe.
 - [ ] `orient` on the four-KB hallway setup is under a stated size (for example 8 KB) by default and names the flag for the rest.
