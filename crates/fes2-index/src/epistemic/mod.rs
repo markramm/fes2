@@ -57,44 +57,6 @@ pub fn verification_anchor(rec: &MetaRecord, items: &ItemAnchors<'_>) -> Verific
     }
 }
 
-/// Finds the checks in force that are about one of several changed items which share a key, when each
-/// of those items has a check of what it says now. Whichever item the old check was about, it has
-/// been checked again. Gives the newest of those checks for each.
-///
-/// `active` holds indices into `records`.
-pub fn settled_by_checks_of_each_item(
-    records: &[MetaRecord],
-    active: &BTreeSet<usize>,
-    items: &ItemAnchors<'_>,
-) -> BTreeMap<usize, usize> {
-    let mut checked: BTreeMap<(&str, usize), usize> = BTreeMap::new();
-    let mut unsure = Vec::new();
-    for &idx in active {
-        let rec = &records[idx];
-        if is_migrated_meta_record(rec) {
-            continue;
-        }
-        for item in items.unchanged(rec) {
-            checked.insert((rec.target.as_str(), item), idx);
-        }
-        if let Some(ItemAnchor::OneOf(with_key, _)) = items.of(rec) {
-            unsure.push((idx, with_key));
-        }
-    }
-    let mut settled = BTreeMap::new();
-    for (idx, with_key) in unsure {
-        let target = records[idx].target.as_str();
-        let by: Option<Vec<usize>> = with_key
-            .iter()
-            .map(|&item| checked.get(&(target, item)).copied())
-            .collect();
-        if let Some(newest) = by.and_then(|by| by.into_iter().max()) {
-            settled.insert(idx, newest);
-        }
-    }
-    settled
-}
-
 pub use fes2_protocols::{
     is_kb_self_citation_ref, is_kb_self_citation_ref_with_kbs, is_migrated_meta_record,
     is_promoting_verification, is_promoting_verification_with_kbs, only_carries_moved_values,
@@ -133,9 +95,6 @@ pub fn active_verification_indices_with_kbs(
         latest_by_anchor.insert(verification_anchor(rec, items), idx);
     }
     active.extend(latest_by_anchor.into_values());
-    for idx in settled_by_checks_of_each_item(records, &active, items).into_keys() {
-        active.remove(&idx);
-    }
     active
 }
 

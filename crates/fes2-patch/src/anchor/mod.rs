@@ -8,7 +8,7 @@ mod diff;
 mod item;
 mod verify;
 pub use diff::compute_stale_anchor_diff;
-pub use item::{ItemAnchor, ItemAnchors};
+pub use item::{recorded_position, ItemAnchor, ItemAnchors};
 pub use verify::{evaluate_verification, evaluate_verification_with_superseded_layers};
 
 /// Maximum UTF-8 byte length stored in `MetaRecord::anchored_excerpt`.

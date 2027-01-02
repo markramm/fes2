@@ -11,8 +11,12 @@ use std::collections::BTreeMap;
 /// about one item.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ItemAnchor {
-    /// The item at this position. It may have changed since the record was made.
-    At(usize),
+    /// The item at `index`. It may have changed since the record was made.
+    ///
+    /// Sources can share a URL, so for a record that names one by URL, `recorded` is the position it
+    /// gives. Two such records with different positions may be about two sources, one of which has
+    /// another URL now or is gone.
+    At { index: usize, recorded: Option<u64> },
     /// One of these items, which share a key. None has the recorded hash, so it is not certain which.
     OneOf(Vec<usize>, Option<String>),
     /// An item that is no longer in the list under this key, with the recorded hash.
@@ -22,6 +26,7 @@ pub enum ItemAnchor {
 struct ListItems {
     keys: Vec<ItemKeys>,
     ids: Vec<Option<String>>,
+    urls: Vec<Option<String>>,
     hashes: Vec<Option<String>>,
 }
 
@@ -42,21 +47,22 @@ impl<'a> ItemAnchors<'a> {
 
     /// `None` when `rec` is not about one list item.
     pub fn of(&self, rec: &MetaRecord) -> Option<ItemAnchor> {
-        self.find(rec, |key, list, found| match found {
-            RecordItem::NoKey => None,
-            RecordItem::Missing => Some(ItemAnchor::Gone(key, rec.value_hash.clone())),
-            RecordItem::Found(idx) => Some(ItemAnchor::At(idx)),
-            // The items are equal, so a check of one is a check of each.
-            RecordItem::Duplicates(equal) => equal.first().copied().map(ItemAnchor::At),
-            RecordItem::Changed(with_key) => {
-                let by_id = with_key.iter().any(|&i| list.ids[i].as_ref() == Some(&key));
-                Some(if !by_id && has_left(rec, &with_key) {
-                    ItemAnchor::Gone(key, rec.value_hash.clone())
-                } else if let [one] = with_key.as_slice() {
-                    ItemAnchor::At(*one)
-                } else {
-                    ItemAnchor::OneOf(with_key, rec.value_hash.clone())
-                })
+        self.find(rec, |key, list, found| {
+            let at = |index: usize| {
+                let by_id = list.ids[index].as_ref() == Some(&key);
+                let recorded = (!by_id).then(|| recorded_position(rec)).flatten();
+                ItemAnchor::At { index, recorded }
+            };
+            match found {
+                RecordItem::NoKey => None,
+                RecordItem::Missing => Some(ItemAnchor::Gone(key, rec.value_hash.clone())),
+                RecordItem::Found(index) => Some(at(index)),
+                // The items are equal, so a check of one is a check of each.
+                RecordItem::Duplicates(equal) => equal.first().map(|&index| at(index)),
+                RecordItem::Changed(with_key) => Some(match with_key.as_slice() {
+                    [one] => at(*one),
+                    _ => ItemAnchor::OneOf(with_key, rec.value_hash.clone()),
+                }),
             }
         })
     }
@@ -64,11 +70,23 @@ impl<'a> ItemAnchors<'a> {
     /// The items that still have the content `rec` was made for: more than one when they are equal.
     pub fn unchanged(&self, rec: &MetaRecord) -> Vec<usize> {
         self.find(rec, |_, _, found| match found {
-            RecordItem::Found(idx) => Some(vec![idx]),
+            RecordItem::Found(index) => Some(vec![index]),
             RecordItem::Duplicates(equal) => Some(equal),
             RecordItem::NoKey | RecordItem::Missing | RecordItem::Changed(_) => None,
         })
         .unwrap_or_default()
+    }
+
+    /// `true` when `rec` names by its URL the source at `index`, which has an `id:` now, and no other
+    /// source has that URL.
+    pub fn named_before_id(&self, rec: &MetaRecord, index: usize) -> bool {
+        self.find(rec, |key, list, found| {
+            let mut with_url =
+                (0..list.urls.len()).filter(|&i| list.urls[i].as_ref() == Some(&key));
+            let only = with_url.next() == Some(index) && with_url.next().is_none();
+            (only && found == RecordItem::Missing).then_some(())
+        })
+        .is_some()
     }
 
     fn find<T>(
@@ -94,25 +112,25 @@ impl<'a> ItemAnchors<'a> {
     }
 }
 
-/// `true` when the record gives a position where no item with its key is now. Sources can share a
-/// URL, so the one that was checked may have another URL now, and those left are not it.
-fn has_left(rec: &MetaRecord, with_key: &[usize]) -> bool {
-    let index = rec.data.get("source_index");
-    index
-        .and_then(serde_json::Value::as_u64)
-        .is_some_and(|at| !with_key.iter().any(|&i| u64::try_from(i).ok() == Some(at)))
+/// The position in the list that `rec` gives for its item.
+pub fn recorded_position(rec: &MetaRecord) -> Option<u64> {
+    rec.data.get("source_index")?.as_u64()
 }
 
 /// `false` for a record of `sources` whose `source_ref` is only the evidence for a check of the
 /// whole list.
 pub(super) fn may_name_item(field: &str, rec: &MetaRecord) -> bool {
-    !field.eq_ignore_ascii_case("sources")
+    !is_sources(field)
         || ["item_id", "source_key", "source_index"]
             .iter()
             .any(|k| rec.data.contains_key(*k))
 }
 
-/// Reads the list `field`. A missing one has no items.
+fn is_sources(field: &str) -> bool {
+    field.eq_ignore_ascii_case("sources")
+}
+
+/// Reads the list `field`. A missing or empty one has no items.
 fn read_list(doc: &ParsedEntry, field: &str) -> Option<ListItems> {
     let value = resolve_strict_jcs_field_value(doc, field)
         .ok()
@@ -120,12 +138,16 @@ fn read_list(doc: &ParsedEntry, field: &str) -> Option<ListItems> {
         // A value that cannot be hashed still has items with keys.
         .or_else(|| resolve_doc_field_value(doc, field).cloned());
     let items = match &value {
+        None | Some(serde_json::Value::Null) => &[],
         Some(value) => value.as_array()?.as_slice(),
-        None => &[],
     };
     Some(ListItems {
         keys: items.iter().map(|it| ItemKeys::of(field, it)).collect(),
         ids: items.iter().map(fes2_model::extract_item_id).collect(),
+        urls: items
+            .iter()
+            .map(|it| fes2_model::extract_source_ref(it).filter(|_| is_sources(field)))
+            .collect(),
         hashes: items
             .iter()
             .map(|it| fes2_model::compute_item_value_hash(field, it).ok())

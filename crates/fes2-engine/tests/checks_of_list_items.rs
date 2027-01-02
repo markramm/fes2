@@ -5,7 +5,7 @@ use crate::meta_inline_markers::Kb;
 use crate::sources_that_share_a_url::{record, record_of_s1, TWO, URL, WITH_ID};
 use fes2_model::{
     EpistemicState, EpistemicSummary, MetaAppendRequest, MetaKind, MetaListRequest, MetaOutcome,
-    Outcome, Request, VerificationStatus,
+    Outcome, QueryRequest, Request, VerificationStatus, WhereClause,
 };
 use serde_json::{json, Value};
 
@@ -205,8 +205,8 @@ fn checks_of_sources_that_share_a_url_are_kept_apart() {
     }
 }
 
-/// When both were edited, nothing says which old check was about which source. Both stay stale until
-/// both sources are checked again.
+/// When both were edited, the entry stays stale until both sources are checked again. Nothing that
+/// happens to the list afterwards brings an old check back.
 #[test]
 fn both_sources_that_share_a_url_can_be_edited_and_checked_again() {
     for order in [[0, 1], [1, 0]] {
@@ -216,10 +216,36 @@ fn both_sources_that_share_a_url_can_be_edited_and_checked_again() {
         kb.edit("title: A", "title: C");
         kb.edit("title: B", "title: D");
         check_twin(&kb, order[0]);
-        assert_listed(&kb, &["stale", "stale", "fresh"]);
+        let mut want = ["stale", "stale", "fresh"];
+        want[order[0]] = "superseded";
+        assert_listed(&kb, &want);
         check_twin(&kb, order[1]);
-        assert_listed(&kb, &["superseded", "superseded", "fresh", "fresh"]);
+        let want = ["superseded", "superseded", "fresh", "fresh"];
+        assert_listed(&kb, &want);
+        assert_eq!(with_state(&kb, "stale"), 0);
+        kb.edit(
+            "sources:\n",
+            "sources:\n  - title: N\n    url: https://example.org/n\n",
+        );
+        assert_listed(&kb, &want);
     }
+}
+
+/// How many entries `fes query --where verification.state=<state>` finds.
+fn with_state(kb: &Kb, state: &str) -> usize {
+    let Outcome::Query(out) = kb
+        .engine()
+        .execute(Request::Query(QueryRequest {
+            where_clauses: vec![
+                WhereClause::parse_expr(&format!("verification.state={state}")).unwrap(),
+            ],
+            ..Default::default()
+        }))
+        .unwrap()
+    else {
+        panic!("expected Outcome::Query");
+    };
+    out.hits.len()
 }
 
 fn twins(titles: &[&str]) -> String {
@@ -253,7 +279,7 @@ fn a_check_does_not_retire_a_stale_one_after_the_sources_were_reordered() {
 #[test]
 fn a_source_that_shared_a_url_keeps_its_stale_check_when_its_url_changes() {
     let moved = "sources:\n  - title: A\n    url: https://example.org/a\n  - title: B\n    url: https://example.org/b\n";
-    for order in [vec![0, 1], vec![1, 0], vec![1]] {
+    for order in [[0, 1], [1, 0]] {
         let kb = Kb::new(&["sources[].verified"], TWO);
         let mut want = Vec::new();
         for index in order {
@@ -269,6 +295,49 @@ fn a_source_that_shared_a_url_keeps_its_stale_check_when_its_url_changes() {
         want.push("fresh");
         assert_listed(&kb, &want);
     }
+}
+
+/// The source beside it is gone, and its stale check is not one of the source that took its place.
+#[test]
+fn the_check_of_a_removed_source_is_not_one_of_the_source_that_shared_its_url() {
+    let kb = Kb::new(&["sources[].verified"], TWO);
+    check_twin(&kb, 0);
+    check_twin(&kb, 1);
+    kb.write(&twins(&["B"]));
+    assert_listed(&kb, &["stale", "fresh"]);
+}
+
+/// A source that is alone with its URL is the same source after a move, an edit or a new `id:`.
+#[test]
+fn a_second_check_supersedes_the_first_after_a_move_or_a_new_id() {
+    let one = "sources:\n  - title: A\n    url: https://example.org/a\n";
+    let moved = "sources:\n  - title: N\n    url: https://example.org/n\n  - title: C\n    url: https://example.org/a\n";
+    for (now, item_id, index) in [(moved, URL, 1), (WITH_ID, "s1", 0)] {
+        let kb = Kb::new(&["sources[].verified"], one);
+        check_twin(&kb, 0);
+        kb.write(now);
+        assert_listed(&kb, &["stale"]);
+        let data = json!({"source_key": "sources", "item_id": item_id, "source_index": index});
+        append(&kb, "sources", URL, data);
+        assert_listed(&kb, &["superseded", "fresh"]);
+    }
+}
+
+/// Without `supersedes` too, a move does not bring back a check that a newer one replaced.
+#[test]
+fn readers_keep_the_newest_check_after_a_move_without_supersedes() {
+    let kb = Kb::new(&["sources[].verified"], &twins(&["A"]));
+    check_twin(&kb, 0);
+    kb.edit("title: A", "title: C");
+    check_twin(&kb, 0);
+    let mut records = kb.records();
+    records[1].as_object_mut().unwrap().remove("supersedes");
+    kb.write_ledger(&records);
+    kb.edit(
+        "sources:\n",
+        "sources:\n  - title: N\n    url: https://example.org/n\n",
+    );
+    assert_listed(&kb, &["superseded", "fresh"]);
 }
 
 /// An `id:` names one item wherever it is, so a position in the record does not matter.
@@ -352,7 +421,7 @@ fn a_check_of_the_whole_list_and_of_one_item_are_separate() {
 /// Without the list there is no item to find, but the two checks are still of two sources.
 #[test]
 fn checks_of_removed_sources_are_both_stale() {
-    for left in ["", "sources: []\n"] {
+    for left in ["", "sources: []\n", "sources:\n"] {
         let kb = Kb::new(&["sources[].verified"], SOURCES);
         check_source(&kb, A);
         check_source(&kb, B);

@@ -6,7 +6,7 @@ use fes2_index::epistemic::{
     is_promoting_verification_with_kbs, normalize_anchor_quote, verification_anchor,
 };
 use fes2_model::{records_retired_by_inline, EntryId, ErrorCode, FesError, MetaKind, MetaRecord};
-use fes2_patch::{ItemAnchor, ItemAnchors, ParsedEntry};
+use fes2_patch::{recorded_position, ItemAnchor, ItemAnchors, ParsedEntry};
 use std::collections::BTreeSet;
 
 /// Gives the id of the record that `new` replaces: the one `explicit` names, or else the newest
@@ -97,32 +97,74 @@ fn require_verification(handle: &KbHandle, eid: &EntryId, id: &str) -> Result<St
     Ok(id.to_owned())
 }
 
-/// Finds the check in force that `new`, a check of one list item, replaces.
-///
-/// When items share a key and were edited, no hash says which of them an old check was about. It
-/// stays until every item it could be about has a check of what it says now, because a stale check
-/// must not be hidden. A position does not decide: the list may have been reordered since.
+/// Finds the check in force that `new`, a check of one list item, replaces. `checks` are the checks
+/// in force, oldest first.
 fn find_check_of_item<'r>(
     checks: &[&'r MetaRecord],
     items: &ItemAnchors<'_>,
     new: &MetaRecord,
 ) -> Option<&'r MetaRecord> {
-    let anchor = verification_anchor(new, items);
-    let same = |r: &MetaRecord| verification_anchor(r, items) == anchor;
-    if let Some(found) = checks.iter().rev().find(|r| same(r)) {
-        return Some(found);
-    }
-    let now = items.unchanged(new);
-    let of_list = || checks.iter().rev().filter(|r| r.target == new.target);
-    let mut checked: BTreeSet<usize> = of_list().flat_map(|r| items.unchanged(r)).collect();
-    checked.extend(&now);
-    of_list()
-        .find(|r| match items.of(r) {
-            Some(ItemAnchor::OneOf(with_key, _)) => {
-                with_key.iter().any(|i| now.contains(i))
-                    && with_key.iter().all(|i| checked.contains(i))
-            }
-            Some(ItemAnchor::At(_) | ItemAnchor::Gone(..)) | None => false,
-        })
+    let Some(ItemAnchor::At { index, .. }) = items.of(new) else {
+        return None;
+    };
+    let quote = normalize_anchor_quote(new.quote.as_deref());
+    let checks: Vec<&MetaRecord> = checks
+        .iter()
         .copied()
+        .filter(|r| r.target == new.target && normalize_anchor_quote(r.quote.as_deref()) == quote)
+        .collect();
+    let of_item: Vec<&MetaRecord> = checks
+        .iter()
+        .copied()
+        .filter(|r| match items.of(r) {
+            Some(ItemAnchor::At { index: at, .. }) => at == index,
+            Some(ItemAnchor::Gone(..)) => items.named_before_id(r, index),
+            Some(ItemAnchor::OneOf(..)) | None => false,
+        })
+        .collect();
+    let unchanged = of_item
+        .iter()
+        .rev()
+        .find(|r| !items.unchanged(r).is_empty());
+    unchanged
+        .copied()
+        .or_else(|| likeliest(&of_item, new))
+        .or_else(|| find_unsure_check(&checks, items, new, index))
+}
+
+/// When items share a key and were edited, no hash says which of them an old check was about. One
+/// such check can go only if enough stay for the items that have no check of what they say now:
+/// the entry must stay stale until each of them is checked.
+fn find_unsure_check<'r>(
+    checks: &[&'r MetaRecord],
+    items: &ItemAnchors<'_>,
+    new: &MetaRecord,
+    index: usize,
+) -> Option<&'r MetaRecord> {
+    let mut unsure = Vec::new();
+    let mut unchecked = BTreeSet::new();
+    for rec in checks {
+        if let Some(ItemAnchor::OneOf(with_key, _)) = items.of(rec) {
+            if with_key.contains(&index) {
+                unsure.push(*rec);
+                unchecked.extend(with_key);
+            }
+        }
+    }
+    for rec in checks.iter().copied().chain([new]) {
+        for item in items.unchanged(rec) {
+            unchecked.remove(&item);
+        }
+    }
+    (unsure.len() > unchecked.len())
+        .then(|| likeliest(&unsure, new))
+        .flatten()
+}
+
+/// The newest check that gives the same position as `new`, or else the newest.
+fn likeliest<'r>(checks: &[&'r MetaRecord], new: &MetaRecord) -> Option<&'r MetaRecord> {
+    let position = recorded_position(new);
+    let same = |r: &&&MetaRecord| position.is_some() && recorded_position(r) == position;
+    let newest = || checks.iter().rev();
+    newest().find(same).or_else(|| newest().next()).copied()
 }

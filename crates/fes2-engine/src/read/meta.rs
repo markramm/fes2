@@ -3,7 +3,6 @@
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
-use fes2_index::epistemic::settled_by_checks_of_each_item;
 use fes2_model::{
     rebuild_kb_meta_with_text, rebuild_meta_fields, records_retired_by_inline, Capability,
     EntryHit, EntryId, EntryProjection, EntryText, FesError, KbMetaView, MetaFieldDecl, MetaRecord,
@@ -274,17 +273,11 @@ pub(crate) fn read_meta_with_status_and_warnings(
             continue;
         }
         let key = fes2_index::epistemic::verification_anchor(rec, &items);
-        if let Some(prev) = latest_promoting_by_anchor.insert(key, idx) {
+        if let Some(prev_id) = latest_promoting_by_anchor.insert(key, rec.id.clone()) {
             superseded_by
-                .entry(recs[prev].id.clone())
+                .entry(prev_id)
                 .or_insert_with(|| rec.id.clone());
         }
-    }
-    let active = latest_promoting_by_anchor.into_values().collect();
-    for (idx, by) in settled_by_checks_of_each_item(&recs, &active, &items) {
-        superseded_by
-            .entry(recs[idx].id.clone())
-            .or_insert_with(|| recs[by].id.clone());
     }
     for (idx, marker_id) in inlined {
         superseded_by

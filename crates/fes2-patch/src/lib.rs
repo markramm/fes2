@@ -17,7 +17,7 @@ pub mod yaml_emit;
 pub use anchor::{
     collapse_ascii_whitespace, compute_blake3_hex, compute_stale_anchor_diff, compute_target_hash,
     encode_meta_jsonl_line, evaluate_verification, evaluate_verification_with_superseded_layers,
-    extract_target_excerpt, parse_meta_jsonl, resolve_strict_jcs_field_value,
+    extract_target_excerpt, parse_meta_jsonl, recorded_position, resolve_strict_jcs_field_value,
     truncate_anchored_excerpt, ItemAnchor, ItemAnchors, MAX_ANCHORED_EXCERPT_BYTES,
 };
 pub use document::{
