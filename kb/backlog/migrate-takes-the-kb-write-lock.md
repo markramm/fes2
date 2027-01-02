@@ -4,9 +4,9 @@ title: "Migrate must hold the KB write lock, so it does not drop a record writte
 type: backlog_item
 effort: S
 kind: bug
-priority: medium
-rank: 0
-status: proposed
+priority: high
+rank: 2
+status: accepted
 touches:
   - fes2-engine
 tags:

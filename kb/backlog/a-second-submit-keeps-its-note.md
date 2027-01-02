@@ -6,8 +6,8 @@ summary: Submitting an item already in review reports success and drops the note
 effort: S
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 23
+status: accepted
 touches:
   - fes2-engine
 tags:

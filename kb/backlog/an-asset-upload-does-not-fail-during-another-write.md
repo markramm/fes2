@@ -6,8 +6,8 @@ summary: "Any entry write deletes the temporary file of an upload in progress, w
 effort: S
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 28
+status: accepted
 touches:
   - fes2-surfaces
 ---

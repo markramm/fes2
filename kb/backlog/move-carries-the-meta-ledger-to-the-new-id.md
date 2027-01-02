@@ -6,13 +6,14 @@ summary: "When a move changes an entry's id, its .kb/meta ledger stays under the
 effort: M
 kind: feature
 priority: medium
-status: proposed
+status: accepted
 touches:
   - fes2-engine
   - fes2-index
 tags:
   - move
   - meta
+rank: 16
 ---
 
 # fes move carries the meta ledger to the new id

@@ -4,8 +4,8 @@ title: Moving a sub-key again with a new one must not strand the others
 type: backlog_item
 kind: bug
 priority: low
-rank: 0
-status: proposed
+rank: 9
+status: accepted
 ---
 
 # Moving a sub-key again with a new one must not strand the others

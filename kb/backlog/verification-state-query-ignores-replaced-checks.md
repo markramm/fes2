@@ -4,7 +4,8 @@ title: "`verification.state=stale` finds entries whose stale check was replaced"
 type: backlog_item
 kind: bug
 priority: low
-status: proposed
+status: accepted
+rank: 20
 ---
 
 # `verification.state=stale` finds entries whose stale check was replaced
