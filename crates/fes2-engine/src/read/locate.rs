@@ -104,12 +104,13 @@ fn lease_names_kb(
     if names_unreadable_kb || is_md_path_ref(raw_id) {
         return Ok(false);
     }
-    // These KBs were searched and do not have the id, so a lease left there means nothing.
-    let searched: Vec<&str> = scoped
+    // These KBs were searched and do not have the id, so a lease left there means nothing. Names
+    // are compared too, because worktrees share a root key.
+    let searched: Vec<(&str, &str)> = scoped
         .authorized_handles(Capability::Read)
         .into_iter()
         .filter(|h| h.name() != found.name() && !unreadable.contains(&h.name()))
-        .map(|h| h.lease_key(raw_id).kb_root_key)
+        .map(|h| (h.lease_key(raw_id).kb_root_key, h.name()))
         .collect();
     let found_root = found.lease_key(raw_id).kb_root_key;
     let mut held_in_found = false;
@@ -117,7 +118,8 @@ fn lease_names_kb(
         if lease.kb_root_key == found_root && lease.kb == found.name() {
             held_in_found = !lease.expired;
         } else if unreadable.contains(&lease.kb.as_str())
-            || (!lease.expired && !searched.contains(&lease.kb_root_key.as_str()))
+            || (!lease.expired
+                && !searched.contains(&(lease.kb_root_key.as_str(), lease.kb.as_str())))
         {
             return Ok(false);
         }

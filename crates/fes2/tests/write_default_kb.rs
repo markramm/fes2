@@ -190,8 +190,12 @@ impl Fixture {
     }
 
     fn git(&self, args: &[&str]) {
+        self.git_in("alpha", args);
+    }
+
+    fn git_in(&self, kb: &str, args: &[&str]) {
         let out = std::process::Command::new("git")
-            .current_dir(self.kb("alpha"))
+            .current_dir(self.kb(kb))
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
             .args(["-c", "commit.gpgsign=false"])
             .args(args)
@@ -352,6 +356,39 @@ fn a_lease_taken_in_an_unreadable_worktree_does_not_name_the_other_one() {
         fx.assert_id_refused(&fx.root(), &format!("queue {verb} same --worker w"));
         assert_eq!(fx.holder(), "w", "{verb}");
     }
+}
+
+/// `gamma` is readable, but shares its leases with the unreadable worktree, where another library
+/// took one.
+#[test]
+fn a_readable_worktree_does_not_hide_a_lease_in_the_unreadable_one() {
+    let fx = Fixture::new(
+        &["alpha", "gamma"],
+        "alpha = \"alpha\"\nbeta = \"beta\"\ngamma = \"gamma\"\n",
+    );
+    for kb in ["alpha", "gamma"] {
+        std::fs::write(fx.kb(kb).join("notes/same.md"), SAME).unwrap();
+    }
+    fx.git_in("gamma", &["init", "-q"]);
+    fx.git_in("gamma", &["add", "kb.yaml", "notes/same.md"]);
+    fx.git_in("gamma", &["commit", "-q", "-m", "start"]);
+    fx.git_in("gamma", &["worktree", "add", "-q", "../beta"]);
+    fx.queue("claim alpha:same --worker w");
+
+    let other = fx.tmp.path();
+    std::fs::write(
+        other.join(".fes2-library.toml"),
+        "library = \"other\"\n[kbs]\nbb = \"ws/beta\"\n",
+    )
+    .unwrap();
+    let (code, val, stderr) = fx.run(other, &["queue", "claim", "bb:same", "--worker", "w"]);
+    assert_eq!(code, 0, "{val} {stderr}");
+
+    std::fs::remove_file(fx.kb("gamma").join("notes/same.md")).unwrap();
+    std::fs::rename(fx.kb("beta"), fx.root().join("gone")).unwrap();
+    fx.assert_id_refused(&fx.root(), "queue heartbeat same --worker w");
+    fx.assert_id_refused(&fx.root(), "queue release same --worker w");
+    assert_eq!(fx.holder(), "w");
 }
 
 #[test]
