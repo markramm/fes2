@@ -2,7 +2,7 @@
 id: discovery-lists-every-parameter
 title: Discovery lists every parameter an operation takes
 type: backlog_item
-summary: "GET /api/v2 leaves out parameters for 23 of its 46 operations, such as kb on patch and offset on query."
+summary: "GET /api/v2 leaves out parameters that 21 of its 46 operations accept, such as kb on patch and offset on query."
 effort: S
 kind: bug
 priority: low
@@ -16,7 +16,7 @@ touches:
 
 ## Problem
 
-Found in a run through the HTTP API at `e7b8a15`. `GET /api/v2` lists the parameters of each RPC operation under `rpc_ops`, but 23 of its 46 operations leave some out. `GET /api/v2/schema.json` has them, and the daemon accepts them. Examples:
+Found in a run through the HTTP API at `e7b8a15`. `GET /api/v2` lists the parameters of each RPC operation under `rpc_ops`, but 23 of its 46 operations leave some out. `GET /api/v2/schema.json` has them, and the daemon accepts most of them. `delete` and `move` lack only `force`, which HTTP always refuses, so 21 operations leave out something a client could use. Examples:
 
 - **`query`:** `kbs`, `tag`, `tags`, `entry_types`, `since`, `until`, `offset`, `fields`, `include_fields`, `epistemic_filter`, `facets_only`.
 - **`kb`:** missing from 11 operations, among them `patch`, `commit`, `meta_append`, `queue_claim` and `queue_submit`.

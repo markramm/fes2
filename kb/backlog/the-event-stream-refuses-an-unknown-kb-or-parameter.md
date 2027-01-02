@@ -2,7 +2,7 @@
 id: the-event-stream-refuses-an-unknown-kb-or-parameter
 title: The event stream refuses a KB or parameter it does not know
 type: backlog_item
-summary: A misspelled kb or since_seq gives a stream that connects and stays silent.
+summary: A misspelled kb gives a stream that stays silent; a misspelled since_seq skips the replay without a warning.
 effort: S
 kind: bug
 priority: medium
@@ -16,7 +16,7 @@ touches:
 
 ## Problem
 
-Found in a run through the HTTP API at `e7b8a15`. `GET /api/v2/events` answers `200` and `: connected` whatever the query string says, so a typing mistake looks like a quiet KB. In a library with KBs `one` and `two`, and six changes in the log:
+Found in a run through the HTTP API at `e7b8a15`. `GET /api/v2/events` answers `200` and `: connected` for any `kb` and any unknown parameter name, so a typing mistake looks like a quiet KB. In a library with KBs `one` and `two`, and six changes in the log:
 
 | Query | Answer |
 |---|---|
