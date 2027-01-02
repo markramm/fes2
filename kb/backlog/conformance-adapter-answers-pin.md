@@ -7,7 +7,7 @@ effort: S
 kind: feature
 priority: medium
 rank: 12
-status: review
+status: done
 touches:
   - fes2-surfaces
 tags:

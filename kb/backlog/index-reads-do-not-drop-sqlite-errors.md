@@ -7,7 +7,7 @@ effort: M
 kind: bug
 priority: high
 rank: 2
-status: review
+status: done
 ---
 
 # An index read that fails is an error, not a shorter answer
