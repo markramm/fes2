@@ -21,10 +21,11 @@ use crate::write::meta_copies::{drop_copied_checks, BeforePatch};
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
     closed_split_keys_for_field, compute_item_value_hash, extract_item_id, extract_list_item_key,
-    extract_record_item_key, extract_source_ref, find_record_item, live_meta_records, EntryId,
-    EpistemicState, ErrorCode, FesError, ItemKeys, MetaFieldDecl, MetaKind, MetaRecord, PatchOp,
-    RecordItem, VerificationStatus,
+    extract_record_item_key, extract_source_ref, find_record_item, item_value_hashes,
+    live_meta_records, EntryId, EpistemicState, ErrorCode, FesError, ItemKeys, MetaFieldDecl,
+    MetaKind, MetaRecord, PatchOp, RecordItem, VerificationStatus,
 };
+use fes2_patch::{resolve_strict_jcs_field_value, ParsedEntry};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,7 +42,7 @@ pub(crate) fn reconcile_patch_split_meta(
     clean_id: &str,
     entry_type: &str,
     actor: &str,
-    before_fields: &BTreeMap<String, Value>,
+    before_entry: &ParsedEntry,
     ops: &[PatchOp],
 ) -> Result<ReconciledPatchMeta, FesError> {
     let declared = handle.schema().effective_meta_fields(Some(entry_type));
@@ -79,10 +80,12 @@ pub(crate) fn reconcile_patch_split_meta(
             reconciled_ops.push(op.clone());
             continue;
         }
-        let existing_items = before_fields
+        let existing_items = before_entry
+            .fields
             .get(field)
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
+        let item_hashes = hashes_in_file(before_entry, field, existing_items);
         let mut updated_val = if existing_items.is_empty() {
             value.clone()
         } else {
@@ -92,7 +95,12 @@ pub(crate) fn reconcile_patch_split_meta(
                     actor,
                     split_keys: &split_keys,
                     field_meta_keys: &field_meta_keys,
-                    items_of_records: &items_of_records(field, existing_items, &active_records),
+                    items_of_records: &items_of_records(
+                        field,
+                        existing_items,
+                        &item_hashes,
+                        &active_records,
+                    ),
                 },
                 existing_items,
                 value,
@@ -104,6 +112,7 @@ pub(crate) fn reconcile_patch_split_meta(
             field,
             split_keys: &split_keys,
             items: existing_items,
+            item_hashes: &item_hashes,
             records: &active_records,
         };
         drop_copied_checks(&before, &mut updated_val, &mut warnings)?;
@@ -522,20 +531,28 @@ fn item_has_own_meta(ctx: &ListReconcileCtx<'_>, item: &Value) -> bool {
     false
 }
 
+/// The hashes a record of each of the `items` of `field` in the file may hold, as the readers take
+/// them.
+fn hashes_in_file(entry: &ParsedEntry, field: &str, items: &[Value]) -> Vec<Vec<String>> {
+    let from_text = resolve_strict_jcs_field_value(entry, field).ok().flatten();
+    item_value_hashes(field, items, from_text.as_ref())
+}
+
 /// The indexes of the `items` that a record in force is about, also when it names a source with an
 /// `id:` only by its URL. A record whose item changed counts for every item with its key: a caller
 /// may still hold the values it gave before the edit, and they must not be written back.
-fn items_of_records(field: &str, items: &[Value], records: &[MetaRecord]) -> BTreeSet<usize> {
+fn items_of_records(
+    field: &str,
+    items: &[Value],
+    hashes: &[Vec<String>],
+    records: &[MetaRecord],
+) -> BTreeSet<usize> {
     let keys: Vec<ItemKeys> = items.iter().map(|it| ItemKeys::of(field, it)).collect();
-    let hashes: Vec<Option<String>> = items
-        .iter()
-        .map(|it| compute_item_value_hash(field, it).ok())
-        .collect();
     live_meta_records(records)
         .into_iter()
         .filter(|r| is_record_of_field(field, r))
         .flat_map(|r| {
-            let has_hash = |i: usize| r.value_hash.is_some() && hashes[i] == r.value_hash;
+            let has_hash = |i: usize| r.value_hash.as_ref().is_some_and(|h| hashes[i].contains(h));
             match find_record_item(field, r, &keys, has_hash) {
                 RecordItem::Found(i) => vec![i],
                 RecordItem::Changed(with_key) | RecordItem::Duplicates(with_key) => with_key,

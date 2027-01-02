@@ -2,8 +2,8 @@
 //! reports records whose hash no longer matches the file (stale) or whose target is gone
 //! (orphaned). See ADR-0055.
 
-use crate::jcs::{compute_field_value_hash, compute_item_value_hash};
 use crate::meta::decl::MetaFieldDecl;
+use crate::meta::hashed::{field_value_hashes, item_value_hashes, HashedValue};
 use crate::meta::items::{find_record_item, ItemKeys, RecordItem};
 use crate::meta::kb_meta::live_meta_records;
 pub use crate::meta::ledger::{
@@ -120,10 +120,23 @@ pub fn is_internal_meta_record(rec: &MetaRecord) -> bool {
 ///   `data.item_id`) ONLY when RFC 8785 JCS `sha256:` `value_hash` matches current item;
 ///   reports stale & orphaned records; omits absent sub-keys (unknown != `false`).
 /// - Rebuilds dotted object sub-keys (`provenance.agent_confidence`) with JCS `sha256:` check.
+///
+/// Without the file's text, a record over a timestamp with an offset reads as stale. Use
+/// [`rebuild_meta_fields_with_text`] when the text is at hand.
 pub fn rebuild_meta_fields(
     frontmatter: &BTreeMap<String, Value>,
     records: &[MetaRecord],
     declared: &[MetaFieldDecl],
+) -> RebuiltMetaFields {
+    rebuild_meta_fields_with_text(frontmatter, records, declared, None)
+}
+
+/// [`rebuild_meta_fields`], accepting also the hash of a value as the file's text gives it.
+pub fn rebuild_meta_fields_with_text(
+    frontmatter: &BTreeMap<String, Value>,
+    records: &[MetaRecord],
+    declared: &[MetaFieldDecl],
+    hashed_value: Option<HashedValue<'_>>,
 ) -> RebuiltMetaFields {
     let mut out = RebuiltMetaFields::default();
     if declared.is_empty() {
@@ -159,10 +172,12 @@ pub fn rebuild_meta_fields(
         rebuild_whole_field(field, frontmatter, &live, &mut out);
     }
     for (field, subkeys) in &list_splits {
-        rebuild_list_split_field(field, subkeys, frontmatter, &live, &mut out);
+        let file = (frontmatter.get(field), hashed_value.and_then(|f| f(field)));
+        rebuild_list_split_field(field, subkeys, file, &live, &mut out);
     }
     for (field, subkey_paths) in &obj_splits {
-        rebuild_object_split_field(field, subkey_paths, frontmatter, &live, &mut out);
+        let file = (frontmatter.get(field), hashed_value.and_then(|f| f(field)));
+        rebuild_object_split_field(field, subkey_paths, file, &live, &mut out);
     }
     out
 }
@@ -306,7 +321,7 @@ fn reconstruct_whole_record_value(rec: &MetaRecord) -> Value {
 fn rebuild_list_split_field(
     field: &str,
     subkeys: &BTreeSet<String>,
-    frontmatter: &BTreeMap<String, Value>,
+    (file_val, from_text): (Option<&Value>, Option<Value>),
     live: &[&MetaRecord],
     out: &mut RebuiltMetaFields,
 ) {
@@ -319,7 +334,7 @@ fn rebuild_list_split_field(
         .filter(|r| r.data.get("source_key").and_then(Value::as_str) == Some(field))
         .collect();
 
-    let Some(Value::Array(items)) = frontmatter.get(field) else {
+    let Some(Value::Array(items)) = file_val else {
         for rec in matching_recs {
             let item_key = extract_record_item_key(field, rec);
             out.orphaned_records.push(MetaRebuildDiagnostic {
@@ -333,14 +348,15 @@ fn rebuild_list_split_field(
     };
 
     let keys: Vec<ItemKeys> = items.iter().map(|it| ItemKeys::of(field, it)).collect();
-    let hashes: Vec<Option<String>> = items
-        .iter()
-        .map(|it| compute_item_value_hash(field, it).ok())
-        .collect();
+    let hashes = item_value_hashes(field, items, from_text.as_ref());
 
     let mut rebuilt_items = items.clone();
     for rec in matching_recs {
-        let has_hash = |i: usize| rec.value_hash.is_some() && hashes[i] == rec.value_hash;
+        let has_hash = |i: usize| {
+            rec.value_hash
+                .as_ref()
+                .is_some_and(|h| hashes[i].contains(h))
+        };
         let diagnostic = |reason: String| MetaRebuildDiagnostic {
             record_id: rec.id.clone(),
             field: field.to_owned(),
@@ -370,7 +386,7 @@ fn rebuild_list_split_field(
             RecordItem::Changed(with_key) => {
                 let current: Vec<&str> = with_key
                     .iter()
-                    .map(|&i| hashes[i].as_deref().unwrap_or("unhashable"))
+                    .map(|&i| hashes[i].first().map_or("unhashable", String::as_str))
                     .collect();
                 out.stale_records.push(diagnostic(format!(
                     "value_hash mismatch (recorded {}, current {})",
@@ -426,16 +442,16 @@ pub fn extract_record_item_key(field: &str, rec: &MetaRecord) -> Option<String> 
 fn rebuild_object_split_field(
     field: &str,
     subkey_paths: &[Vec<String>],
-    frontmatter: &BTreeMap<String, Value>,
+    (file_val, from_text): (Option<&Value>, Option<Value>),
     live: &[&MetaRecord],
     out: &mut RebuiltMetaFields,
 ) {
     // A mapping has no closed split list, so its hash covers every key in the file (ADR-0055 §3.2).
-    let expected_hash = frontmatter
-        .get(field)
+    let current_hashes = file_val
         .filter(|v| v.is_object())
-        .and_then(|v| compute_field_value_hash(field, v).ok());
-    let mut rebuilt = match frontmatter.get(field) {
+        .map(|v| field_value_hashes(field, v, from_text.as_ref()))
+        .unwrap_or_default();
+    let mut rebuilt = match file_val {
         Some(Value::Object(map)) => Value::Object(map.clone()),
         _ => Value::Object(Map::new()),
     };
@@ -443,10 +459,7 @@ fn rebuild_object_split_field(
 
     for path in subkey_paths {
         // The file wins on presence, including an explicit `null`. See ADR-0055.
-        let in_file = frontmatter
-            .get(field)
-            .and_then(|v| get_nested_key(v, path))
-            .is_some();
+        let in_file = file_val.and_then(|v| get_nested_key(v, path)).is_some();
         let full_key = format!("{field}.{}", path.join("."));
         for rec in live {
             let Some(val) = MappingRecord::parse(rec)
@@ -455,15 +468,18 @@ fn rebuild_object_split_field(
             else {
                 continue;
             };
-            if rec.value_hash != expected_hash {
+            let recorded = rec.value_hash.as_ref();
+            if !recorded.is_some_and(|h| current_hashes.contains(h)) {
                 out.stale_records.push(MetaRebuildDiagnostic {
                     record_id: rec.id.clone(),
                     field: full_key.clone(),
                     item_key: None,
                     reason: format!(
                         "value_hash mismatch (recorded {}, current {})",
-                        rec.value_hash.as_deref().unwrap_or("none"),
-                        expected_hash.as_deref().unwrap_or("absent or unhashable")
+                        recorded.map_or("none", String::as_str),
+                        current_hashes
+                            .first()
+                            .map_or("absent or unhashable", String::as_str)
                     ),
                 });
                 continue;
@@ -477,7 +493,6 @@ fn rebuild_object_split_field(
     }
 
     // Never return a mapping in place of a file value that is not one: inline would overwrite it.
-    let file_val = frontmatter.get(field);
     if file_val.is_none_or(Value::is_object) && (merged_any || file_val.is_some()) {
         out.fields.insert(field.to_owned(), rebuilt);
     }

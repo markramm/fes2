@@ -1,1 +1,2 @@
 {"id":"m-1798735820257-0","ts":"2026-12-31T16:50:20.257137Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"proposed","to":"accepted"}},"note":"proposed -> accepted"}
+{"id":"m-1798905841516-0","ts":"2027-01-02T16:04:01.516716Z","author":"loop-0102-105638","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"accepted","to":"review"}},"note":"accepted -> review"}

@@ -3,9 +3,9 @@
 
 use crate::meta_inline_markers::Kb;
 use fes2_model::{
-    compute_item_value_hash, EntryProjection, ErrorCode, FesError, GetRequest, MetaAppendRequest,
-    MetaKind, MetaListRequest, Outcome, PatchOp, PatchRequest, QueryRequest, Request,
-    VerificationStatus,
+    compute_item_value_hash, parse_yaml_to_jcs_json, EntryProjection, ErrorCode, FesError,
+    GetRequest, MetaAppendRequest, MetaKind, MetaListRequest, Outcome, PatchOp, PatchRequest,
+    QueryRequest, Request, VerificationStatus,
 };
 use serde_json::{json, Value};
 
@@ -464,4 +464,38 @@ fn a_superseded_check_named_by_url_does_not_protect_a_source_with_an_id() {
     assert_eq!(s1(&kb, "verified"), Value::Null);
     set_sources(&kb, json!([{"title": "C", "url": "https://example.org/c"}])).unwrap();
     assert!(!kb.file().contains("s1"), "{}", kb.file());
+}
+
+/// The later record has the hash of both sources, so no reader takes its value. Inline must not
+/// leave out the earlier value because of it.
+#[test]
+fn inline_keeps_a_value_that_only_an_unclear_later_record_gives_too() {
+    let at = "2026-01-01T10:00:00+02:00";
+    let source = |at: &str| format!("  - title: A\n    url: {URL}\n    at: {at}\n");
+    let fields = format!("sources:\n{}{}", source(at), source(&format!("\"{at}\"")));
+    let utc = parse_yaml_to_jcs_json(&fields).unwrap()["sources"].clone();
+    let declared = ["sources[].verified_by", "sources[].archive_url"];
+    let kb = Kb::new(&declared, &fields);
+    let rec = |id: &str, item: &Value, mut data: Value| {
+        data["source_key"] = json!("sources");
+        let mut rec = record(id, "pyrite", 0, "A");
+        rec["value_hash"] = json!(compute_item_value_hash("sources", item).unwrap());
+        rec["data"] = data;
+        rec
+    };
+    kb.write_ledger(&[
+        rec(
+            "r-1",
+            &utc[0],
+            json!({"verified_by": "ed", "archive_url": "web"}),
+        ),
+        rec("r-2", &utc[1], json!({"archive_url": "mail"})),
+    ]);
+    let archive = || kb.get().meta_fields.unwrap()["sources"][0]["archive_url"].clone();
+    assert_eq!(archive(), "web");
+    kb.declare(&declared[..1]);
+    kb.inline();
+    assert!(kb.file().contains("verified_by: ed"), "{}", kb.file());
+    kb.declare(&declared);
+    assert_eq!(archive(), "web", "{}", kb.ledger());
 }

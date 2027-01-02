@@ -6,8 +6,9 @@
 
 use crate::write::meta::effective_match_key;
 use fes2_model::{
-    compute_item_value_hash, extract_source_ref, find_record_item, jcs_serialize,
-    live_meta_records, may_be_about, ErrorCode, FesError, ItemKeys, MetaRecord, RecordItem,
+    compute_item_value_hash, extract_source_ref, find_record_item, item_hash_with_times_in_utc,
+    jcs_serialize, live_meta_records, may_be_about, ErrorCode, FesError, ItemKeys, MetaRecord,
+    RecordItem,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -17,6 +18,8 @@ pub(crate) struct BeforePatch<'a> {
     pub field: &'a str,
     pub split_keys: &'a BTreeSet<String>,
     pub items: &'a [Value],
+    /// The hashes a record of each item may hold, the one over the parsed item last.
+    pub item_hashes: &'a [Vec<String>],
     pub records: &'a [MetaRecord],
 }
 
@@ -73,6 +76,9 @@ fn copied_checks<'a>(
     item: &Value,
 ) -> Vec<&'a String> {
     let mut copied = Vec::new();
+    if is_check_before_quotes(before, records, idx, item) {
+        return copied;
+    }
     for sk in before.split_keys {
         let Some(value) = item.get(sk.as_str()).filter(|v| !v.is_null()) else {
             continue;
@@ -158,6 +164,49 @@ fn current_value<'a>(records: &[Classified<'a>], idx: usize, subkey: &str) -> Op
         .find_map(|r| r.rec.data.get(subkey).filter(|v| !v.is_null()))
 }
 
+/// `true` when `item` has exactly the check it had before a patch put its times in quotes. After
+/// that no reader gives the check, but the content it is about is still there.
+///
+/// This holds for the whole check or not at all, so that no part of it is written alone. It does
+/// not hold when the patch edits the item, when the file has another value or a null for one of
+/// the keys, or when readers take a record as about the item.
+fn is_check_before_quotes(
+    before: &BeforePatch<'_>,
+    records: &[Classified<'_>],
+    idx: usize,
+    item: &Value,
+) -> bool {
+    let field = before.field;
+    let about_item = |r: &Classified<'_>| r.in_force && r.new_item == Some(idx);
+    if same_items_in_file(before, item).next().is_none() || records.iter().any(about_item) {
+        return false;
+    }
+    let Some(in_utc) = item_hash_with_times_in_utc(field, item) else {
+        return false;
+    };
+    let keys = [ItemKeys::of(field, item)];
+    let earlier: Vec<&MetaRecord> = records
+        .iter()
+        .rev()
+        .filter(|r| r.in_force && r.new_item.is_none())
+        .map(|r| r.rec)
+        .filter(|rec| {
+            let has_hash = |_| rec.value_hash.as_ref() == Some(&in_utc);
+            find_record_item(field, rec, &keys, has_hash) == RecordItem::Found(0)
+        })
+        .collect();
+    let set = |v: &&Value| !v.is_null();
+    before.split_keys.iter().all(|sk| {
+        let was = earlier.iter().find_map(|r| r.data.get(sk).filter(set));
+        let same = match (was, item.get(sk).filter(set)) {
+            (Some(was), Some(given)) => same_value(was, given),
+            (was, given) => was.is_none() && given.is_none(),
+        };
+        same && file_check(before, item, sk)
+            .is_none_or(|v| was.is_some_and(|was| same_value(v, was)))
+    })
+}
+
 struct Classified<'a> {
     rec: &'a MetaRecord,
     in_force: bool,
@@ -198,8 +247,9 @@ impl Classified<'_> {
 
 fn classify_records<'a>(before: &BeforePatch<'a>, new_items: &[Value]) -> Vec<Classified<'a>> {
     let field = before.field;
-    let find_old = item_finder(field, before.items);
-    let find_new = item_finder(field, new_items);
+    let find_old = item_finder(field, before.items, before.item_hashes.to_vec());
+    let new_hashes = new_items.iter().map(|it| hashes_of_new(before, it));
+    let find_new = item_finder(field, new_items, new_hashes.collect());
     let live: BTreeSet<&str> = live_meta_records(before.records)
         .into_iter()
         .map(|r| r.id.as_str())
@@ -241,18 +291,37 @@ fn key_at_position(field: &str, rec: &MetaRecord, items: &[Value]) -> Option<Str
         .flatten()
 }
 
+/// The hashes a record of `item` in the new list may hold. The caller gives a time as the parsed
+/// file has it, so an item the patch does not edit also keeps the hash over the file's text.
+fn hashes_of_new(before: &BeforePatch<'_>, item: &Value) -> Vec<String> {
+    let Ok(hash) = compute_item_value_hash(before.field, item) else {
+        return Vec::new();
+    };
+    let unchanged = |old: &&Vec<String>| old.last() == Some(&hash);
+    let mut hashes: Vec<String> = before
+        .item_hashes
+        .iter()
+        .filter(unchanged)
+        .flatten()
+        .cloned()
+        .collect();
+    hashes.push(hash);
+    hashes
+}
+
 /// Returns a function that finds the one item with a record's key and content.
 fn item_finder<'a>(
     field: &'a str,
     items: &[Value],
+    hashes: Vec<Vec<String>>,
 ) -> impl Fn(&MetaRecord) -> Option<usize> + use<'a> {
     let keys: Vec<ItemKeys> = items.iter().map(|it| ItemKeys::of(field, it)).collect();
-    let hashes: Vec<Option<String>> = items
-        .iter()
-        .map(|it| compute_item_value_hash(field, it).ok())
-        .collect();
     move |rec| {
-        let has_hash = |i: usize| rec.value_hash.is_some() && hashes[i] == rec.value_hash;
+        let has_hash = |i: usize| {
+            rec.value_hash
+                .as_ref()
+                .is_some_and(|h| hashes[i].contains(h))
+        };
         match find_record_item(field, rec, &keys, has_hash) {
             RecordItem::Found(i) => Some(i),
             RecordItem::NoKey

@@ -82,6 +82,9 @@ pub use meta::decl::{
     META_WRITER_TOKENS, NEVER_META_FIELDS, SOURCES_CLOSED_SPLIT_KEYS,
 };
 pub use meta::decl_tolerant::{parse_meta_field_list_tolerant, RefusedMetaDecl};
+pub use meta::hashed::{
+    field_value_hashes, item_hash_with_times_in_utc, item_value_hashes, HashedValue,
+};
 pub use meta::items::{find_record_item, may_be_about, same_record_item, ItemKeys, RecordItem};
 pub use meta::kb_meta::{
     is_inlined_marker, live_meta_records, rebuild_kb_meta, rebuild_kb_meta_with_text,
@@ -92,8 +95,9 @@ pub use meta::rebuild::{
     active_records_after_delete, extract_item_id, extract_list_item_key, extract_record_item_key,
     extract_source_ref, filter_list_items_for_remove, get_nested_key, insert_nested_key,
     is_delete_boundary_record, is_internal_meta_record, parse_meta_jsonl_bytes_tolerant,
-    parse_meta_jsonl_tolerant, rebuild_meta_fields, remove_nested_key, value_as_key_str,
-    MetaAttachment, MetaRebuildDiagnostic, ParsedMetaLedger, RebuiltMetaFields, SkippedMetaLine,
+    parse_meta_jsonl_tolerant, rebuild_meta_fields, rebuild_meta_fields_with_text,
+    remove_nested_key, value_as_key_str, MetaAttachment, MetaRebuildDiagnostic, ParsedMetaLedger,
+    RebuiltMetaFields, SkippedMetaLine,
 };
 pub use meta::{
     MetaAnchorTarget, MetaIngestProvisoRequest, MetaInlineOutcome, MetaInlineRequest, MetaKind,

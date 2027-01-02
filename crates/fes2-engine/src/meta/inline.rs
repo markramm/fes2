@@ -8,6 +8,7 @@ use crate::authz::ScopedLibrary;
 use crate::files::copy::copy_non_entry_files;
 use crate::files::lock::KbWriteLock;
 use crate::library::KbHandle;
+use crate::meta::file_fields::{set_fields_keeping_times, FileFields};
 use crate::meta::inline_ledger::{
     ledger_with, settle_values_already_back, settle_values_back, Change,
 };
@@ -27,12 +28,11 @@ use crate::write::paths::{
 };
 use fes2_index::SqliteIndex;
 use fes2_model::{
-    compute_field_value_hash, live_meta_records, parse_meta_jsonl_bytes_tolerant,
-    rebuild_meta_fields, Capability, EntryId, ErrorCode, FesError, KbSchema, MetaFieldDecl,
-    MetaInlineOutcome, MetaInlineRequest, MetaRebuildDiagnostic, MetaRecord, MigrateOutcome,
-    MigrateRequest, PatchOp,
+    compute_field_value_hash, live_meta_records, parse_meta_jsonl_bytes_tolerant, Capability,
+    EntryId, ErrorCode, FesError, KbSchema, MetaFieldDecl, MetaInlineOutcome, MetaInlineRequest,
+    MetaRebuildDiagnostic, MetaRecord, MigrateOutcome, MigrateRequest,
 };
-use fes2_patch::{apply_patch_ops, parse_entry_lenient, render_unified_diff};
+use fes2_patch::{parse_entry_lenient, render_unified_diff};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -68,7 +68,11 @@ pub fn inline_entry_markdown(
     if declared.is_empty() || records.is_empty() {
         return Ok(res);
     }
-    let mut file = parse_entry_lenient(raw_str, entry_id)?.fields;
+    let read = |raw: &str| {
+        let entry = parse_entry_lenient(raw, entry_id)?;
+        Ok::<_, FesError>(FileFields::for_declared(entry, declared))
+    };
+    let mut file = read(raw_str)?;
     let mut ledger = records.to_vec();
     let mut inlined_fields = BTreeSet::new();
     // A value written back can give a mapping the hash of another record, which then attaches. Each
@@ -78,25 +82,25 @@ pub fn inline_entry_markdown(
         ledger.extend(already_back);
         let mut base = file.clone();
         restore_mappings_removed_by_migrate(&mut base, &ledger, declared)?;
-        let mut ops = Vec::new();
-        for (field, val) in rebuild_meta_fields(&base, &ledger, declared).fields {
+        let mut back = Vec::new();
+        for (field, val) in base.rebuild(&ledger, declared).fields {
             if base.get(&field) != Some(&val) {
                 inlined_fields.insert(field.clone());
-                ops.push(PatchOp::Set { field, value: val });
+                back.push((field, val));
             }
         }
-        if ops.is_empty() {
+        if back.is_empty() {
             break;
         }
-        let patched = apply_patch_ops(&res.content, &ops)?;
-        res.changed |= patched.changed;
-        res.content = patched.content;
-        file = parse_entry_lenient(&res.content, entry_id)?.fields;
+        let (content, after) = set_fields_keeping_times(&res.content, &file, back, &read)?;
+        res.changed |= content != res.content;
+        res.content = content;
+        file = after;
         let settled = settle_values_back(&base, &file, Change::Ahead, &ledger, declared);
         ledger.extend(settled);
     }
     res.inlined_fields = inlined_fields.into_iter().collect();
-    let left = rebuild_meta_fields(&file, &ledger, declared);
+    let left = file.rebuild(&ledger, declared);
     res.stale_records = left.stale_records;
     res.orphaned_records = left.orphaned_records;
     res.ledger_records = ledger.split_off(records.len());
@@ -139,7 +143,7 @@ fn markdown_files(handle: &KbHandle) -> Result<Vec<PathBuf>, FesError> {
 /// Its records hold the hash of `{}`. Reads call them stale because the mapping is absent, but
 /// inline must still be able to undo that move.
 fn restore_mappings_removed_by_migrate(
-    fields: &mut BTreeMap<String, Value>,
+    fields: &mut FileFields,
     records: &[MetaRecord],
     declared: &[MetaFieldDecl],
 ) -> Result<(), FesError> {
@@ -151,7 +155,7 @@ fn restore_mappings_removed_by_migrate(
         let under_metadata = fields
             .get("metadata")
             .is_some_and(|m| m.get(field).is_some());
-        if fields.contains_key(field) || under_metadata {
+        if fields.get(field).is_some() || under_metadata {
             continue;
         }
         let empty_hash = compute_field_value_hash(field, &empty)?;
@@ -161,7 +165,7 @@ fn restore_mappings_removed_by_migrate(
                 && r.value_hash.as_deref() == Some(empty_hash.as_str())
         });
         if removed {
-            fields.insert(field.clone(), empty.clone());
+            fields.insert(field, &empty);
         }
     }
     Ok(())

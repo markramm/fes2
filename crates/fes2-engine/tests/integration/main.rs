@@ -95,6 +95,8 @@ mod move_link_targets;
 mod move_rewrites_links;
 #[path = "../moved_records_are_not_checks.rs"]
 mod moved_records_are_not_checks;
+#[path = "../moved_values_beside_a_timestamp.rs"]
+mod moved_values_beside_a_timestamp;
 #[path = "../nested_ref_lint_and_graph.rs"]
 mod nested_ref_lint_and_graph;
 #[path = "../numeric_entry_ids.rs"]
@@ -113,6 +115,8 @@ mod orient_profiles;
 mod orient_queue_ux;
 #[path = "../orient_regressions.rs"]
 mod orient_regressions;
+#[path = "../patch_checks_beside_a_timestamp.rs"]
+mod patch_checks_beside_a_timestamp;
 #[path = "../patch_copied_checks.rs"]
 mod patch_copied_checks;
 #[path = "../patch_legacy_validation.rs"]
