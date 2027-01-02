@@ -1,1 +1,2 @@
 {"id":"m-1798583543569-0","ts":"2026-12-29T22:32:23.569632Z","author":"markr","kind":"work_log","target":"entry","resolved":false,"data":{"transition":{"from":"proposed","to":"accepted"}},"note":"proposed -> accepted"}
+{"id":"m-1798923452765-0","ts":"2027-01-02T20:57:32.765152Z","author":"loop-0102-155112","kind":"work_log","target":"entry","resolved":false,"data":{"reason":"Implemented with tests; PR to follow","transition":{"from":"accepted","to":"review"}},"note":"accepted -> review: Implemented with tests; PR to follow"}

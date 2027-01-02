@@ -1,6 +1,7 @@
 //! Freshness evaluation for meta verification records (`sha256:` current format plus read-only
 //! verification of historical `blake3:` records across all target kinds).
 
+use super::item::may_name_item;
 use super::{
     compute_blake3_hex, compute_target_hash, legacy_blake3_canonical_json,
     normalized_passage_anchor_text, resolve_doc_field_value, resolve_strict_jcs_field_value,
@@ -26,10 +27,7 @@ fn evaluate_item_verification(
     record: &MetaRecord,
     recorded_hash: &str,
 ) -> Option<VerificationStatus> {
-    let has_split_item_meta = ["item_id", "source_key", "source_index"]
-        .iter()
-        .any(|k| record.data.contains_key(*k));
-    if field.eq_ignore_ascii_case("sources") && !has_split_item_meta {
+    if !may_name_item(field, record) {
         return None;
     }
     let items = value.as_array()?;

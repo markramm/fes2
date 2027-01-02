@@ -232,6 +232,15 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
   - Superseded records (any record whose `id` is referenced by a later active record's `supersedes`).
   - Inlined records and `inlined` markers: a `work_log` record with `verdict == "inlined"` names plain string record IDs in `data.inlined` (non-string elements are ignored). Every named earlier record reads as `history` (never attached, never stale/orphaned/duplicate, never under `both`, supplies no value), and the `inlined` marker itself reads as `history`. `fes meta list` and `verification.state` give a named verification as `superseded` (by the marker's `id`), and it counts neither as a passed nor as a stale check in the epistemic state or `fes lint`. Named records are retired first, and the newest check left for an anchor then counts: a check that a named one had replaced only by being newer is in force again, and can be fresh or stale. One retired by an explicit `supersedes` stays retired.
 
+#### Which check replaces which
+
+A newer passed verification replaces an older one of the same anchor, also without `supersedes`. Every item of a list has the same `target` (`field:sources`), so for a record about one item the anchor includes that item. A check of one item **MUST NOT** retire a check of another, or a check of the whole list.
+
+- The item is found as in §5.2, step 4: by its key, then by `value_hash`. A `sources` record is about one item only when its `data` has `item_id`, `source_key` or `source_index`; otherwise its `source_ref` is evidence for a check of the whole list.
+- If only one item has the key, records with that key are about one item, whatever their hash. A check made after an edit therefore replaces the one made before it.
+- If several items share the key and none has the recorded hash, readers keep the record in force, and it is stale. When `fes` records a new check of one of them, it writes `supersedes` for such an old check if its `source_index` is the position of the item now checked, or if each other item with the key has a check of its own.
+- If no item has the key any more, as after an edit of the URL of a source without an `id:`, the record stays in force and is stale. Name it in `supersedes` to retire it.
+
 #### A moved record is not a check
 
 A record written only to move values out of the entry file holds those values and nothing more. It supplies them to `meta_fields` and `kb_meta` like any other record, but it is not a check: a reader **MUST NOT** count it as a passed, stale or failed verification, so the entry's epistemic state is the same before the move, after it, and after `inline`. Its `value_hash` still decides whether its values attach (§5.2), and its `supersedes` still retires the record it restates.

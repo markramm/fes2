@@ -52,6 +52,8 @@ mod query_search;
 mod read_pool_concurrency;
 #[path = "../rebuild_oracle.rs"]
 mod rebuild_oracle;
+#[path = "../rebuild_when_item_checks_are_kept_apart.rs"]
+mod rebuild_when_item_checks_are_kept_apart;
 #[path = "../rebuild_when_source_matching_changes.rs"]
 mod rebuild_when_source_matching_changes;
 #[path = "../scaling_query.rs"]

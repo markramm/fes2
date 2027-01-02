@@ -10,7 +10,7 @@ use fes2_model::{
     EntryKey, EpistemicPolicySpec, EpistemicRole, ErrorCode, FesError, FieldSpec, FieldType,
     KbSchema, MetaKind, MetaRecord, SupersededLayerIndex, VerificationStatus,
 };
-use fes2_patch::{evaluate_verification_with_superseded_layers, ParsedEntry};
+use fes2_patch::{evaluate_verification_with_superseded_layers, ItemAnchors, ParsedEntry};
 use fes2_protocols::{
     project_entry_protocols_with_context, ProtocolProjections, VerificationEvalContext,
 };
@@ -307,8 +307,12 @@ fn tally_meta_signals(
     known_kbs: &[String],
     superseded_layers: &SupersededLayerIndex,
 ) -> (i64, i64, i64, i64, i64) {
-    let active_verifs =
-        crate::epistemic::active_verification_indices_with_kbs(records, policy, Some(known_kbs));
+    let active_verifs = crate::epistemic::active_verification_indices_with_kbs(
+        records,
+        &ItemAnchors::new(doc),
+        policy,
+        Some(known_kbs),
+    );
     let resolved_superseded_ids: BTreeSet<&str> = records
         .iter()
         .filter(|r| r.resolved)

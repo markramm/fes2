@@ -13,6 +13,8 @@ mod case_folded_links;
 mod change_feed;
 #[path = "../chaos_hardening.rs"]
 mod chaos_hardening;
+#[path = "../checks_of_list_items.rs"]
+mod checks_of_list_items;
 #[path = "../commit_move_delete.rs"]
 mod commit_move_delete;
 #[path = "../commit_regressions.rs"]

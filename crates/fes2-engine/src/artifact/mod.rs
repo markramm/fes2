@@ -26,10 +26,10 @@ use fes2_index::SqliteIndex;
 use fes2_model::{
     compute_superseded_layers, normalize_sha256_ref, ArchiveRootKind, ArtifactAttachLayerRequest,
     ArtifactAttachOutcome, ArtifactAttachRequest, ArtifactLayerRecord, ArtifactRecordKind,
-    ArtifactStorageLocation, AuthMode, Capability, EntryId, ErrorCode, FesError,
+    ArtifactStorageLocation, AuthMode, Capability, EntryId, ErrorCode, FesError, MetaRecord,
     SupersededLayerIndex, VerificationStatus,
 };
-use fes2_patch::{evaluate_verification_with_superseded_layers, parse_entry_lenient};
+use fes2_patch::{evaluate_verification_with_superseded_layers, parse_entry_lenient, ItemAnchors};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -359,26 +359,14 @@ pub(crate) fn compute_staleness_delta(
         let Ok(recs) = handle.read_active_meta_records(&eid) else {
             continue;
         };
-        if recs.is_empty() {
-            continue;
-        }
-        let active_indices = fes2_index::epistemic::active_verification_indices_with_kbs(
-            &recs,
-            policy,
-            Some(&known_kbs),
-        );
-        let candidate_indices: Vec<usize> = active_indices
-            .into_iter()
-            .filter(|&idx| {
-                recs[idx]
-                    .data
-                    .get("layer_hash")
-                    .and_then(Value::as_str)
-                    .and_then(|s| normalize_sha256_ref(s).ok())
-                    .is_some_and(|h| newly_layers.contains(h.as_str()))
-            })
-            .collect();
-        if candidate_indices.is_empty() {
+        let is_affected = |rec: &MetaRecord| {
+            rec.data
+                .get("layer_hash")
+                .and_then(Value::as_str)
+                .and_then(|s| normalize_sha256_ref(s).ok())
+                .is_some_and(|h| newly_layers.contains(h.as_str()))
+        };
+        if !recs.iter().any(is_affected) {
             continue;
         }
         let Ok(raw_entry) = handle.read_entry_raw(&rel_path) else {
@@ -387,15 +375,23 @@ pub(crate) fn compute_staleness_delta(
         let Ok(parsed) = parse_entry_lenient(&raw_entry, &id) else {
             continue;
         };
-        let newly_stale = candidate_indices.into_iter().any(|idx| {
+        let active_indices = fes2_index::epistemic::active_verification_indices_with_kbs(
+            &recs,
+            &ItemAnchors::new(&parsed),
+            policy,
+            Some(&known_kbs),
+        );
+        let newly_stale = active_indices.into_iter().any(|idx| {
             let rec = &recs[idx];
-            matches!(
-                evaluate_verification_with_superseded_layers(&parsed, rec, Some(prev_sup)),
-                Some(VerificationStatus::Fresh)
-            ) && matches!(
-                evaluate_verification_with_superseded_layers(&parsed, rec, Some(&next_sup)),
-                Some(VerificationStatus::Stale { .. })
-            )
+            is_affected(rec)
+                && matches!(
+                    evaluate_verification_with_superseded_layers(&parsed, rec, Some(prev_sup)),
+                    Some(VerificationStatus::Fresh)
+                )
+                && matches!(
+                    evaluate_verification_with_superseded_layers(&parsed, rec, Some(&next_sup)),
+                    Some(VerificationStatus::Stale { .. })
+                )
         });
         if newly_stale {
             stale_entries.push(id);
