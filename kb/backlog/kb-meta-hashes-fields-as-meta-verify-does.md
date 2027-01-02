@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: medium
 rank: 5
-status: review
+status: done
 ---
 
 # kb_meta must hash a field the way fes meta verify does
@@ -25,5 +25,5 @@ Resolve and normalize the field in `process_entry_or_field_record` (`crates/fes2
 
 ## Acceptance Criteria
 
-- [ ] Both records are `current` in `kb_meta` until the value changes, and `stale` after.
-- [ ] Pyrite's hash vectors still pass.
+- [x] Both records are `current` in `kb_meta` until the value changes, and `stale` after.
+- [x] Pyrite's hash vectors still pass.

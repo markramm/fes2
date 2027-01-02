@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: high
 rank: 5
-status: review
+status: done
 ---
 
 # Inline and reads must find the ledger of an entry with a numeric id

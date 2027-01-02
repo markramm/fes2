@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: high
 rank: 3
-status: review
+status: done
 ---
 
 # Migrating a changed whole field must not merge it with older records
@@ -36,5 +36,5 @@ Pyrite's `move` leaves such a field in the file and reports it as `both`. Do the
 
 ## Acceptance Criteria
 
-- [ ] After the steps above, no read returns a value the file did not hold, and `[y]` is still in the file or the ledger.
-- [ ] The same holds when a list replaces a text value.
+- [x] After the steps above, no read returns a value the file did not hold, and `[y]` is still in the file or the ledger.
+- [x] The same holds when a list replaces a text value.

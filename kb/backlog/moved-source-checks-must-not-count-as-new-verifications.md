@@ -7,7 +7,7 @@ effort: S
 kind: bug
 priority: high
 rank: 6
-status: review
+status: done
 touches:
   - fes2-index
   - fes2-protocols
