@@ -83,11 +83,13 @@ pub(crate) fn locate_leased_entry<'a>(
     )
 }
 
-/// Whether `holder` has an active lease on `raw_id` in `found` and on no other entry with that id.
+/// Whether `holder` has an active lease on `raw_id` in `found`, and none that could be on the same
+/// id in the KB that cannot be read.
 ///
-/// The lease store is outside the KBs, so it also shows a lease in the KB that cannot be read. A
-/// path does not count, because that KB may have another id there. Neither does `<kb>:<id>` with
-/// the unreadable KB's own name, which only looks like an id of `found`.
+/// The lease store is outside the KBs, so it also shows leases in that KB, except a durable one
+/// claimed with another cache. An expired lease there still counts: the worker may not know that
+/// it ran out. A path does not count as an id, because that KB may have another entry there.
+/// Neither does `<kb>:<id>` with that KB's own name, which only looks like an id of `found`.
 fn lease_names_kb(
     scoped: &ScopedLibrary<'_>,
     index: &SqliteIndex,
@@ -102,8 +104,25 @@ fn lease_names_kb(
     if names_unreadable_kb || is_md_path_ref(raw_id) {
         return Ok(false);
     }
-    let held_in = index.kb_roots_leased_by(raw_id, holder)?;
-    Ok(held_in == [found.lease_key(raw_id).kb_root_key])
+    // These KBs were searched and do not have the id, so a lease left there means nothing.
+    let searched: Vec<&str> = scoped
+        .authorized_handles(Capability::Read)
+        .into_iter()
+        .filter(|h| h.name() != found.name() && !unreadable.contains(&h.name()))
+        .map(|h| h.lease_key(raw_id).kb_root_key)
+        .collect();
+    let found_root = found.lease_key(raw_id).kb_root_key;
+    let mut held_in_found = false;
+    for lease in index.leases_held_on(raw_id, holder)? {
+        if lease.kb_root_key == found_root && lease.kb == found.name() {
+            held_in_found = !lease.expired;
+        } else if unreadable.contains(&lease.kb.as_str())
+            || (!lease.expired && !searched.contains(&lease.kb_root_key.as_str()))
+        {
+            return Ok(false);
+        }
+    }
+    Ok(held_in_found)
 }
 
 fn locate<'a>(

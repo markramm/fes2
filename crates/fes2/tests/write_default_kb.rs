@@ -289,6 +289,8 @@ fn a_lease_allows_nothing_else_by_bare_id_while_another_kb_cannot_be_read() {
         "queue release notes/same.md --worker w",
         "queue claim same --worker w",
         "queue transition same done --worker w",
+        "queue submit same --worker w --note x",
+        "queue park same --awaiting x --worker w",
         "orient same --claim w",
         "patch same --set title=Changed",
         "delete same --force",
@@ -319,6 +321,53 @@ fn a_worker_with_a_lease_in_the_unreadable_kb_too_must_name_the_kb() {
     fx.assert_id_refused(&fx.root(), "queue release same --worker w");
     assert_eq!(fx.holder(), "w");
     fx.queue("release alpha:same --worker w");
+}
+
+/// The lease in `beta` ran out while `beta` was down. The worker may still mean that one.
+#[test]
+fn an_expired_lease_in_the_unreadable_kb_still_makes_the_id_ambiguous() {
+    let fx = Fixture::with_same_in_both();
+    fx.queue("claim alpha:same --worker w");
+    fx.queue("claim beta:same --worker w --ttl 1");
+    std::fs::remove_dir_all(fx.kb("beta")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fx.assert_id_refused(&fx.root(), "queue release same --worker w");
+    assert_eq!(fx.holder(), "w");
+}
+
+/// Git worktrees of one repository share their leases, so the lease on `beta:same` is also found
+/// under `alpha`.
+#[test]
+fn a_lease_taken_in_an_unreadable_worktree_does_not_name_the_other_one() {
+    let fx = Fixture::new(&["alpha"], TWO);
+    std::fs::write(fx.kb("alpha").join("notes/same.md"), SAME).unwrap();
+    fx.git(&["init", "-q"]);
+    fx.git(&["add", "kb.yaml", "notes/same.md"]);
+    fx.git(&["commit", "-q", "-m", "start"]);
+    fx.git(&["worktree", "add", "-q", "../beta"]);
+    fx.queue("claim beta:same --worker w");
+    assert_eq!(fx.holder(), "w", "the worktrees share the lease");
+    std::fs::rename(fx.kb("beta"), fx.root().join("gone")).unwrap();
+    for verb in ["heartbeat", "release"] {
+        fx.assert_id_refused(&fx.root(), &format!("queue {verb} same --worker w"));
+        assert_eq!(fx.holder(), "w", "{verb}");
+    }
+}
+
+#[test]
+fn a_lease_left_in_a_readable_kb_without_the_entry_does_not_stop_the_holder() {
+    let fx = Fixture::new(
+        &["alpha", "beta", "gamma"],
+        "alpha = \"alpha\"\nbeta = \"beta\"\ngamma = \"gamma\"\n",
+    );
+    for kb in ["alpha", "gamma"] {
+        std::fs::write(fx.kb(kb).join("notes/same.md"), SAME).unwrap();
+        fx.queue(&format!("claim {kb}:same --worker w"));
+    }
+    std::fs::remove_file(fx.kb("gamma").join("notes/same.md")).unwrap();
+    std::fs::remove_dir_all(fx.kb("beta")).unwrap();
+    assert_eq!(fx.queue("heartbeat same --worker w")["kb"], "alpha");
+    assert_eq!(fx.queue("release same --worker w")["action"], "released");
 }
 
 /// `beta:same` is an id in `alpha`, but it also names the entry `same` of `beta`.
