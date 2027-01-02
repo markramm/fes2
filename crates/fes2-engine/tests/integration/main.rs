@@ -113,6 +113,8 @@ mod orient_profiles;
 mod orient_queue_ux;
 #[path = "../orient_regressions.rs"]
 mod orient_regressions;
+#[path = "../patch_copied_checks.rs"]
+mod patch_copied_checks;
 #[path = "../patch_legacy_validation.rs"]
 mod patch_legacy_validation;
 #[path = "../protocols_and_claims.rs"]
@@ -161,6 +163,8 @@ mod security_regressions;
 mod shadow_orient_lint;
 #[path = "../shadow_queue_ready_asks.rs"]
 mod shadow_queue_ready_asks;
+#[path = "../sources_that_share_a_url.rs"]
+mod sources_that_share_a_url;
 #[path = "../state_rules_dedupe.rs"]
 mod state_rules_dedupe;
 #[path = "../supersedes_and_meta_list.rs"]
