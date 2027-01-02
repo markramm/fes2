@@ -62,6 +62,7 @@ const FILES: &[(&str, &str)] = &[
         "id: t-2\ntype: task\ntitle: Second\nstatus: open\nkind: epic\nblocked_by: [t-1, hub]\n---\n\nCarpenter.\n",
     ),
     ("broken.md", "id: [\n---\n\nNot YAML.\n"),
+    ("num.md", "id: 2024\ntype: note\ntitle: Number\n---\n\nOne.\n"),
     ("twin.md", "id: twin\ntype: note\ntitle: Twin\n---\n\nOne.\n"),
     ("twin-2.md", "id: twin\ntype: note\ntitle: Twin\n---\n\nTwo.\n"),
 ];
@@ -82,8 +83,10 @@ impl Fixture {
         for (name, text) in FILES {
             std::fs::write(kb.join(name), format!("---\n{text}")).unwrap();
         }
-        // One ledger with no entry, and one that cannot be read.
+        // One ledger with no entry, one named by the path of an entry with a numeric id, and one
+        // that cannot be read.
         std::fs::write(kb.join(".kb/meta/lost.jsonl"), "").unwrap();
+        std::fs::write(kb.join(".kb/meta/num.jsonl"), "").unwrap();
         std::fs::write(kb.join(".kb/meta/hub.jsonl"), "not json\n").unwrap();
         let mut fx = Self {
             tmp,
@@ -175,6 +178,7 @@ fn lint_reports_the_same_whatever_page_is_damaged() {
         "duplicate_id",
         "corrupt_meta",
         "orphan_meta",
+        "id is '2024'",
         "unclearable_blocker",
         "claimable_ready_gate",
     ] {

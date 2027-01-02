@@ -79,6 +79,8 @@ mod meta_symlink_utf8;
 mod meta_tolerant_and_delete_boundary;
 #[path = "../migrate.rs"]
 mod migrate;
+#[path = "../migrate_appends_to_ledgers.rs"]
+mod migrate_appends_to_ledgers;
 #[path = "../migrate_changed_whole_field.rs"]
 mod migrate_changed_whole_field;
 #[path = "../migrate_meta_ux.rs"]
@@ -95,6 +97,8 @@ mod move_rewrites_links;
 mod moved_records_are_not_checks;
 #[path = "../nested_ref_lint_and_graph.rs"]
 mod nested_ref_lint_and_graph;
+#[path = "../numeric_entry_ids.rs"]
+mod numeric_entry_ids;
 #[path = "../optin_claims_edges.rs"]
 mod optin_claims_edges;
 #[path = "../optin_claims_engine.rs"]

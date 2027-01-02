@@ -17,9 +17,9 @@ use fes2_index::epistemic::{
 };
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    Capability, EntryId, ErrorCode, FesError, MetaAnchorTarget, MetaAppendRequest, MetaKind,
-    MetaOutcome, MetaRecord, MetaResolveRequest, MetaStaleDiffOutcome, MetaStaleDiffRequest,
-    StaleDiffRecord,
+    records_retired_by_inline, Capability, EntryId, ErrorCode, FesError, MetaAnchorTarget,
+    MetaAppendRequest, MetaKind, MetaOutcome, MetaRecord, MetaResolveRequest, MetaStaleDiffOutcome,
+    MetaStaleDiffRequest, StaleDiffRecord,
 };
 use fes2_patch::anchor::compute_target_hash_with_data;
 use fes2_patch::{
@@ -560,16 +560,15 @@ fn find_superseded_verification_id(
         return Ok(None);
     }
     let records = handle.read_active_meta_records(eid)?;
-    if records.is_empty() {
-        return Ok(None);
-    }
+    let inlined = records_retired_by_inline(&records);
     let req_quote = normalize_anchor_quote(req.quote.as_deref());
     let req_entry_key = (lookup.target_compact == "entry")
         .then(|| entry_level_supersede_key(req.source_ref.as_deref()))
         .flatten();
     let policy = &handle.schema().epistemic;
-    let prev = records.iter().rev().find(|r| {
+    let prev = records.iter().enumerate().rev().find(|(idx, r)| {
         if r.kind != MetaKind::Verification
+            || inlined.contains_key(idx)
             || r.resolved
             || r.target != lookup.target_compact
             || is_migrated_meta_record(r)
@@ -595,5 +594,5 @@ fn find_superseded_verification_id(
             normalize_anchor_quote(r.quote.as_deref()) == req_quote
         }
     });
-    Ok(prev.map(|r| r.id.clone()))
+    Ok(prev.map(|(_, r)| r.id.clone()))
 }

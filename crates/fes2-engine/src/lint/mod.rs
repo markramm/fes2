@@ -3,6 +3,7 @@
 pub(crate) mod blockers;
 pub(crate) mod links;
 pub(crate) mod markdown_links;
+pub(crate) mod orphan_meta;
 pub(crate) mod protocol_slots;
 pub(crate) mod readme;
 pub(crate) mod schema;
@@ -14,14 +15,13 @@ use crate::library::KbHandle;
 use crate::lint::blockers::lint_unclearable_blockers;
 use crate::lint::links::{classify_broken_link, lint_asset_embeds};
 use crate::lint::markdown_links::lint_markdown_links;
+use crate::lint::orphan_meta::lint_orphan_meta;
 use crate::lint::schema::{lint_entry_schema_and_links, lint_kb_schema_compat, UndeclaredFields};
 use crate::lint::topology::lint_kb_topology;
 use crate::orient::file::lint_orient_profile_file_paths;
 use crate::validate::state_rules::lint_kb_unique_while_open;
 use crate::validate::LintValidationContext;
-use crate::write::paths::{
-    keep_records_hint, read_meta_rel_path_bytes_safe, validate_kb_meta_tree_no_symlinks,
-};
+use crate::write::paths::{read_meta_rel_path_bytes_safe, validate_kb_meta_tree_no_symlinks};
 use fes2_index::sync::body_links::MARKDOWN_LINK;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
@@ -301,39 +301,7 @@ fn lint_kb_index_hygiene(
         ));
     }
 
-    for (meta_rel, entry_id) in index.list_orphan_meta_files(handle.name())? {
-        if is_tombstoned_meta_file(handle, &meta_rel)? {
-            continue;
-        }
-        let live_id = index.entry_exists_case_insensitive(handle.name(), &entry_id)?;
-        let message = match &live_id {
-            Some(live) => format!(
-                "meta ledger belongs to '{entry_id}', but the entry's id is '{live}', so its records are not read"
-            ),
-            None => format!("meta ledger references missing entry '{entry_id}'"),
-        };
-        let mut finding = LintFinding::new(
-            handle.name(),
-            Some(entry_id.clone()),
-            meta_rel,
-            LintSeverity::Warning,
-            "orphan_meta",
-            message,
-        );
-        finding.hint = live_id.map(|live| keep_records_hint(&entry_id, &live));
-        findings.push(finding);
-    }
-    Ok(())
-}
-
-fn is_tombstoned_meta_file(handle: &KbHandle, meta_rel: &str) -> Result<bool, FesError> {
-    let bytes = match read_meta_rel_path_bytes_safe(handle, meta_rel) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return Ok(false),
-        Err(err) if err.code == ErrorCode::OutsideKbRoot => return Err(err),
-        Err(_) => return Ok(false),
-    };
-    Ok(fes2_model::parse_meta_jsonl_bytes_tolerant(&bytes).ended_at_delete_boundary)
+    lint_orphan_meta(handle, index, findings)
 }
 
 fn lint_single_kb(

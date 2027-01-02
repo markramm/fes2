@@ -60,14 +60,8 @@ pub(crate) fn read_and_parse_md_for_sync(
             return Ok(None);
         }
     };
-    let explicit_id = parsed
-        .fields
-        .get("id")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let eid = match explicit_id {
-        Some(raw_id) => match EntryId::parse_lenient(raw_id) {
+    let eid = match EntryId::explicit_in(&parsed.fields) {
+        Some(raw_id) => match EntryId::parse_lenient(&raw_id) {
             Ok(id) => id,
             Err(err) => {
                 warnings.push(format!(
@@ -154,7 +148,7 @@ pub(crate) fn compute_schema_hash(schema_raw: &str, known_kbs: &[String]) -> Str
         .take(16)
         .collect();
     // Raise a number when its rule changes, so that indexes built under the old one are rebuilt.
-    format!("v6-fts3-meta3-links3-nested1-dc1-paths2:{schema_digest}:{short_kbs}")
+    format!("v6-fts3-meta4-links3-nested1-dc1-paths2:{schema_digest}:{short_kbs}")
 }
 
 /// Recursively indexes `ref` and `ref_list` edges declared on `fspec` (top-level or nested inside
