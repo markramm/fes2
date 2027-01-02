@@ -277,3 +277,86 @@ fn moving_a_second_sub_key_keeps_a_record_beside_the_time_in_force() {
     assert_eq!(got["prov"]["a"], "one");
     assert_eq!(got["prov"]["b"], "two");
 }
+
+/// Writing `c1` back rewrites `c2` too, which nobody changed. What was said about `c2` still holds.
+#[test]
+fn inline_changes_nothing_about_an_item_it_only_rewrites() {
+    let fields = format!("claims:\n{}{}", claim("c1", ""), claim("c2", ""));
+    let utc = parse_yaml_to_jcs_json(&fields).unwrap();
+    let as_written = json!({"id": "c2", "assertion": "x", "at": AT});
+    let rec = |id: &str, item: &Value, verdict: &str, data: Value| {
+        let hash = compute_item_value_hash("claims", item).unwrap();
+        let mut rec = record(id, "claims", hash, data);
+        rec["data"]["source_key"] = json!("claims");
+        rec["data"]["item_id"] = item["id"].clone();
+        if !verdict.is_empty() {
+            rec["kind"] = json!("verification");
+            rec["verdict"] = json!(verdict);
+            rec["source_ref"] = json!("https://example.org/source");
+        }
+        rec
+    };
+    let (c1, c2) = (&utc["claims"][0], &utc["claims"][1]);
+    let older = rec("r-2", c2, "wrong", json!({"read": "cached"}));
+    let challenge = {
+        let mut open = rec("r-3", c2, "", json!({}));
+        open["kind"] = json!("challenge");
+        open
+    };
+    for about_c2 in [
+        vec![older.clone(), rec("r-3", c2, "verified", json!({}))],
+        vec![
+            older.clone(),
+            rec("r-3", &as_written, "verified", json!({})),
+        ],
+        vec![rec("r-2", c2, "verified", json!({}))],
+        vec![
+            older.clone(),
+            rec("r-3", &as_written, "", json!({"read": null})),
+        ],
+        vec![older, challenge],
+    ] {
+        let kb = Kb::new(&["claims[].outcome"], &fields);
+        let mut ledger = vec![rec("r-1", c1, "", json!({"outcome": "verified"}))];
+        ledger.extend(about_c2);
+        kb.write_ledger(&ledger);
+        let state = || {
+            kb.declare(&["claims[].outcome", "claims[].read"]);
+            let (mut claim, got) = (claims(&kb).remove(1).verification, kb.get());
+            claim.record_id = None;
+            let fields = json!(got.kb_meta.unwrap().fields);
+            let read = fields.pointer("/claims/1/read").cloned();
+            kb.declare(&["claims[].outcome"]);
+            (claim, read, got.epistemic.open_challenges)
+        };
+        let before = state();
+        kb.inline();
+        assert!(kb.file().contains("outcome: verified"), "{}", kb.file());
+        assert_eq!(state(), before, "{}", kb.ledger());
+        let after = (kb.file(), kb.ledger());
+        kb.inline();
+        assert_eq!((kb.file(), kb.ledger()), after, "a second inline");
+    }
+}
+
+#[test]
+fn a_record_the_file_overrides_stays_history_when_its_item_is_rewritten() {
+    let fields = format!(
+        "claims:\n{}{}",
+        claim("c1", "    outcome: verified\n"),
+        claim("c2", "    outcome: verified\n")
+    );
+    let kb = Kb::new(&["claims[].outcome"], &fields);
+    kb.migrate();
+    let item = "  - id: c2\n    assertion: x\n";
+    kb.edit(item, &format!("{item}    outcome: disputed\n"));
+    kb.inline();
+    let got = kb.get();
+    assert!(
+        got.meta_field_stale.is_empty(),
+        "{:?}",
+        got.meta_field_stale
+    );
+    assert!(got.kb_meta.unwrap().stale.is_empty());
+    assert!(!claims(&kb)[1].verification.stale);
+}

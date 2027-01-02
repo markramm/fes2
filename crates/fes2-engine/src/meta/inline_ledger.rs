@@ -9,12 +9,11 @@ use crate::meta::next_meta_record_id;
 use fes2_model::{
     closed_split_keys_for_field, extract_record_item_key, get_nested_key, live_meta_records,
     FesError, MappingRecord, MetaAttachment, MetaFieldDecl, MetaKind, MetaRecord,
+    RESTATED_ID_PREFIX,
 };
 use fes2_patch::encode_meta_jsonl_line;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-
-pub(crate) const RESTATED_ID_PREFIX: &str = "m-rst-";
 
 /// Which side of a change the entry file is on when the records are planned.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -166,11 +165,6 @@ pub(crate) fn unused_id(ids: &mut BTreeSet<String>, base: String) -> String {
     id
 }
 
-/// `true` for a record that gives again what the one in its `supersedes` gave.
-pub(crate) fn is_restatement(rec: &MetaRecord) -> bool {
-    rec.id.starts_with(RESTATED_ID_PREFIX)
-}
-
 pub(crate) fn inlined_marker(retired: &[&str]) -> MetaRecord {
     let (ts, id) = next_meta_record_id();
     let mut marker = MetaRecord::simple(
@@ -206,9 +200,11 @@ fn restated(rec: &MetaRecord, value_hash: String, gone: &BTreeSet<&str>) -> Meta
     new
 }
 
-/// Restates the split sub-keys that the items of the list `field` do not hold, for each record that
-/// is `retired` or that the change from `before` to `after` would make stale. Writing the list
-/// again puts a plain timestamp in quotes, which gives its item another hash.
+/// Restates what the records of each item of the list `field` still give once `retired` are marked.
+///
+/// Writing a list again puts a plain timestamp in quotes, which gives its item another hash though
+/// it says the same. Then every check and value of that item is restated, in ledger order, so that
+/// none goes stale and none outranks a later one.
 fn restate_item_rests(
     field: &str,
     (before, after): (&FileFields, &FileFields),
@@ -216,45 +212,55 @@ fn restate_item_rests(
     live: &[&MetaRecord],
 ) -> Vec<MetaRecord> {
     let (old, new) = (before.item_hashes(field), after.item_hashes(field));
+    let items = after.get(field).and_then(Value::as_array);
     let mut out = Vec::new();
-    for (pos, rec) in live.iter().enumerate() {
-        if source_key(rec) != Some(field) {
+    for (idx, item) in items.into_iter().flatten().enumerate() {
+        let (Some(old_hashes), Some(new_hashes)) = (old.get(idx), new.get(idx)) else {
+            continue;
+        };
+        if old[..idx].contains(old_hashes) {
             continue;
         }
-        let Some(idx) = old.iter().position(|hashes| holds_one_of(rec, hashes)) else {
-            continue;
-        };
-        let (Some(item), Some(new_hashes)) =
-            (after.get(field).and_then(|v| v.get(idx)), new.get(idx))
-        else {
-            continue;
-        };
-        let fresh = holds_one_of(rec, new_hashes);
-        if fresh && !retired.contains(&rec.id.as_str()) {
-            continue;
-        }
-        let hash = if fresh {
-            rec.value_hash.as_ref()
-        } else {
-            new_hashes.first()
-        };
-        let item_key = extract_record_item_key(field, rec);
-        // A restatement goes to the end of the ledger, so it must not outrank a later record.
-        let given_later = |sub: &str| {
-            live[pos + 1..].iter().any(|r| {
-                source_key(r) == Some(field)
-                    && holds_one_of(r, &old[idx])
-                    && extract_record_item_key(field, r) == item_key
-                    && r.data.get(sub).is_some_and(|v| !v.is_null())
-            })
-        };
-        let (kept, gone): (BTreeSet<&str>, BTreeSet<&str>) = closed_split_keys_for_field(field)
+        let about: Vec<&MetaRecord> = live
             .iter()
             .copied()
-            .filter(|k| rec.data.contains_key(*k))
-            .partition(|k| item.get(k).is_none_or(Value::is_null) && !given_later(k));
-        if let (false, Some(hash)) = (kept.is_empty(), hash) {
-            out.push(restated(rec, hash.clone(), &gone));
+            .filter(|r| source_key(r) == Some(field) && holds_one_of(r, old_hashes))
+            .collect();
+        let rehashed = about.iter().any(|r| !holds_one_of(r, new_hashes));
+        for (pos, rec) in about.iter().enumerate() {
+            let hash = if rehashed {
+                new_hashes.first()
+            } else {
+                rec.value_hash.as_ref()
+            };
+            let Some(hash) = hash.cloned() else {
+                continue;
+            };
+            let held = closed_split_keys_for_field(field)
+                .iter()
+                .copied()
+                .filter(|k| rec.data.contains_key(*k));
+            if !retired.contains(&rec.id.as_str()) {
+                // A copy of an open challenge would count as a second one.
+                let needed = rec.kind == MetaKind::Verification || held.count() > 0;
+                if rehashed && needed {
+                    out.push(restated(rec, hash, &BTreeSet::new()));
+                }
+                continue;
+            }
+            // A restatement goes to the end of the ledger, so it must not outrank a later record.
+            let given_later = |sub: &str| {
+                about[pos + 1..].iter().any(|r| {
+                    extract_record_item_key(field, r) == extract_record_item_key(field, rec)
+                        && r.data.get(sub).is_some_and(|v| !v.is_null())
+                })
+            };
+            let (kept, gone): (BTreeSet<&str>, BTreeSet<&str>) = held.partition(|k| {
+                item.get(k).is_none_or(Value::is_null) && (rehashed || !given_later(k))
+            });
+            if !kept.is_empty() {
+                out.push(restated(rec, hash, &gone));
+            }
         }
     }
     out

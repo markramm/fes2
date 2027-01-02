@@ -206,7 +206,8 @@ pub fn is_promoting_verification_with_kbs(
 }
 
 /// Returns `true` when the record named in `rec.supersedes` is retired. A moved record retires the
-/// one it restates, though neither is a check.
+/// one it restates, though neither is a check. A restated check retires the one it copies, also when
+/// that one failed: the copy says the same, and both would count as two.
 pub fn retires_superseded_record(
     rec: &MetaRecord,
     policy: &EpistemicPolicySpec,
@@ -214,6 +215,7 @@ pub fn retires_superseded_record(
 ) -> bool {
     rec.resolved
         || only_carries_moved_values(rec)
+        || fes2_model::is_restatement(rec)
         || is_promoting_verification_with_kbs(rec, policy, known_kbs)
 }
 
