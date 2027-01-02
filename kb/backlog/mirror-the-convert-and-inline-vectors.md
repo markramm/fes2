@@ -6,7 +6,7 @@ summary: "The sync script skips `meta/convert` (12 vectors) and `meta/inline` (5
 effort: M
 kind: feature
 priority: high
-rank: 1
+rank: 0
 status: accepted
 blocked_by:
   - shared-vectors-follow-pyrite-dev
