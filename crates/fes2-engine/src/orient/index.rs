@@ -7,7 +7,7 @@ use crate::orient::budget::{
     enforce_focal_budget, omit_orient_detail_fields, push_budgeted_hit, FocalBudgetParams,
 };
 use crate::orient::pack_cards::collect_library_pack_cards;
-use crate::read::{locate_entry, locate_indexed_entry};
+use crate::read::{locate_entry, locate_indexed_entry, names_kb};
 use crate::schema::{summarize_schema_relations, summarize_schema_types};
 use fes2_index::{compute_epistemic_summary, summarize_kb_counts, SqliteIndex};
 use fes2_model::{
@@ -486,6 +486,13 @@ pub(crate) fn maybe_claim_orient_lease(
         )
     })?;
     let handle = scoped.resolve_kb_for(Some(kb), Capability::Claim)?;
+    // The entry was looked up as a read, and a claim is a write. The id is alone in `profile` when
+    // the caller passed one argument.
+    if let Some(raw_id) = req.id.as_deref().or(req.profile.as_deref()) {
+        if !names_kb(scoped, req.kb.as_deref(), raw_id) {
+            scoped.require_no_unreadable_rival(kb, raw_id, Capability::Claim)?;
+        }
+    }
     let claimed = crate::queue::gates::claim_entry_with_gates(
         scoped,
         writable_index,

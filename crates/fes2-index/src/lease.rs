@@ -126,6 +126,16 @@ fn fetch_lease_in_tx(
     .map_err(sql_err)
 }
 
+/// One lease row of a worker, from `SqliteIndex::leases_held_on`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldLease {
+    pub kb_root_key: String,
+    /// The name of the KB when it was claimed. Git worktrees of one repository share a root key, so
+    /// only this tells them apart.
+    pub kb: String,
+    pub expired: bool,
+}
+
 struct ClaimLeaseArgs<'a> {
     key: LeaseKey<'a>,
     worker_id: &'a str,
@@ -375,6 +385,30 @@ impl SqliteIndex {
                 Some(rec)
             }
         }))
+    }
+
+    /// Every lease row `worker_id` has on `id`, in any KB and library, expired ones included.
+    pub fn leases_held_on(&self, id: &str, worker_id: &str) -> Result<Vec<HeldLease>, FesError> {
+        let Some(conn) = self.lease_conn_ref()? else {
+            return Ok(Vec::new());
+        };
+        let mut stmt = conn
+            .prepare(
+                "SELECT kb, id, worker_id, run_id, claimed_at, heartbeat_at, expires_at, kb_root_key
+                 FROM idx_lease WHERE id = ?1 AND worker_id = ?2",
+            )
+            .map_err(sql_err)?;
+        let rows = stmt
+            .query_map(params![id, worker_id], |row| {
+                let (lease, expired) = row_to_lease(row)?;
+                Ok(HeldLease {
+                    kb_root_key: row.get(7)?,
+                    kb: lease.kb,
+                    expired,
+                })
+            })
+            .map_err(sql_err)?;
+        rows.collect::<Result<_, _>>().map_err(sql_err)
     }
 
     /// Lists all active leases matching the given `(kb_root_key, local_kb_name)` pairs,
