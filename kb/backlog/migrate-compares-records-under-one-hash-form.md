@@ -35,4 +35,4 @@ Let `fes migrate` compare records by the item they are about in the file, under 
 ## Acceptance Criteria
 
 - [ ] After the steps above, every reader gives `verified: true` and `verified_by: ann`.
-- [ ] The same holds with the two hash forms swapped, and for `--out` into a directory used before.
+- [ ] The same holds with the two hash forms swapped, as it does today, and for `--out` into a directory used before.

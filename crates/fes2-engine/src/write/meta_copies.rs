@@ -87,6 +87,10 @@ fn copied_checks<'a>(
         if in_file.is_some_and(|v| same_value(v, value)) {
             continue;
         }
+        if value_before_quotes(before, records, idx, item, sk).is_some_and(|v| same_value(v, value))
+        {
+            continue;
+        }
         if !an_earlier_check_gave(before, records, item, sk, value) {
             if NOT_A_CHECK.contains(&sk.as_str()) {
                 continue;
@@ -158,6 +162,36 @@ fn current_value<'a>(records: &[Classified<'a>], idx: usize, subkey: &str) -> Op
         .iter()
         .rev()
         .filter(|r| r.in_force && r.new_item == Some(idx))
+        .find_map(|r| r.rec.data.get(subkey).filter(|v| !v.is_null()))
+}
+
+/// The value for `subkey` from before a patch put the times of `item` in quotes. After that no
+/// reader gives it, but the content it is about is still there, so it is not a check of something
+/// else. `None` when the patch edits the item, or when readers take a record as
+/// about it: two checks must not be mixed.
+fn value_before_quotes<'a>(
+    before: &BeforePatch<'a>,
+    records: &[Classified<'a>],
+    idx: usize,
+    item: &Value,
+    subkey: &str,
+) -> Option<&'a Value> {
+    same_items_in_file(before, item).next()?;
+    let is_about_item = |r: &Classified<'_>| r.in_force && r.new_item == Some(idx);
+    if records.iter().any(is_about_item) {
+        return None;
+    }
+    let field = before.field;
+    let keys = [ItemKeys::of(field, item)];
+    let in_utc = item_hash_with_times_in_utc(field, item)?;
+    records
+        .iter()
+        .rev()
+        .filter(|r| r.in_force && r.new_item.is_none())
+        .filter(|r| {
+            let has_hash = |_| r.rec.value_hash.as_ref() == Some(&in_utc);
+            find_record_item(field, r.rec, &keys, has_hash) == RecordItem::Found(0)
+        })
         .find_map(|r| r.rec.data.get(subkey).filter(|v| !v.is_null()))
 }
 
@@ -264,32 +298,19 @@ fn hashes_of_new(before: &BeforePatch<'_>, item: &Value) -> Vec<String> {
 }
 
 /// Returns a function that finds the one item with a record's key and content.
-///
-/// A patch writes a plain time in quotes, and then no item has the hash of the record. The caller
-/// did not change that time, so an item that differs only in the form of its times is found too,
-/// when no item has the hash itself.
 fn item_finder<'a>(
     field: &'a str,
     items: &[Value],
     hashes: Vec<Vec<String>>,
 ) -> impl Fn(&MetaRecord) -> Option<usize> + use<'a> {
     let keys: Vec<ItemKeys> = items.iter().map(|it| ItemKeys::of(field, it)).collect();
-    let in_utc: Vec<Option<String>> = items
-        .iter()
-        .map(|it| item_hash_with_times_in_utc(field, it))
-        .collect();
     move |rec| {
         let has_hash = |i: usize| {
             rec.value_hash
                 .as_ref()
                 .is_some_and(|h| hashes[i].contains(h))
         };
-        let has_hash_in_utc = |i: usize| rec.value_hash.is_some() && in_utc[i] == rec.value_hash;
-        let mut found = find_record_item(field, rec, &keys, has_hash);
-        if matches!(found, RecordItem::Changed(_)) {
-            found = find_record_item(field, rec, &keys, has_hash_in_utc);
-        }
-        match found {
+        match find_record_item(field, rec, &keys, has_hash) {
             RecordItem::Found(i) => Some(i),
             RecordItem::NoKey
             | RecordItem::Missing

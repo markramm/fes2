@@ -553,3 +553,47 @@ fn a_check_beside_a_timestamp_with_an_offset_is_in_force_for_an_unedited_item() 
     let want = [(json!("A"), Some(json!("ann"))), (json!("B"), bob)];
     assert_eq!(checks(&kb), want);
 }
+
+/// Once the time is in quotes, the record with the hash of the time as written is the one in force.
+/// A later record with the hash in UTC neither refuses a list just read nor replaces that check.
+#[test]
+fn a_check_from_before_the_time_was_quoted_does_not_outrank_the_one_in_force() {
+    let item = |at: &str| json!({"id": "s1", "title": "A", "url": URL, "at": at});
+    let (at, utc) = ("2026-01-01T10:00:00+02:00", "2026-01-01T08:00:00Z");
+    let of = |id: &str, at: &str, verified: bool, by: &str| {
+        let data = json!({"verified": verified, "verified_by": by});
+        let mut rec = record_of_s1(id, None, data);
+        rec["value_hash"] = json!(compute_item_value_hash("sources", &item(at)).unwrap());
+        rec
+    };
+    let checked = |verified: bool, by: &str| {
+        let mut item = item(at);
+        item["verified"] = json!(verified);
+        item["verified_by"] = json!(by);
+        item
+    };
+    let declared = &["sources[].verified", "sources[].verified_by"];
+    let kb = Kb::new(declared, &format!("{WITH_ID}    at: \"{at}\"\n"));
+    kb.write_ledger(&[of("r-1", at, false, "bob"), of("r-2", utc, true, "ann")]);
+    let before = kb.file();
+    let err = set_sources(&kb, json!([checked(true, "ann")])).unwrap_err();
+    assert_eq!(err.code, ErrorCode::MetaItemUnmatched);
+    assert_eq!(kb.file(), before);
+    let mut list = kb.get().meta_fields.unwrap()["sources"].clone();
+    assert_eq!(list[0]["verified_by"], "bob");
+    let new = json!({"id": "s3", "title": "C", "url": URL});
+    list.as_array_mut().unwrap().push(new);
+    set_sources(&kb, list).unwrap();
+    assert_eq!(
+        kb.get().meta_fields.unwrap()["sources"][0]["verified_by"],
+        "bob"
+    );
+
+    // No view shows a check here. An older one is left out, and the newest is written.
+    for (by, written) in [("ann", false), ("bob", true)] {
+        let kb = Kb::new(declared, &format!("{WITH_ID}    at: \"{at}\"\n"));
+        kb.write_ledger(&[of("r-1", utc, true, "ann"), of("r-2", utc, false, "bob")]);
+        set_sources(&kb, json!([checked(by == "ann", by)])).unwrap();
+        assert_eq!(kb.file().contains("verified_by"), written, "{}", kb.file());
+    }
+}
