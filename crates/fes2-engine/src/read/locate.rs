@@ -61,6 +61,59 @@ pub(crate) fn locate_entry<'a>(
     raw_id: &str,
     cap: Capability,
 ) -> Result<(&'a KbHandle, String, String), FesError> {
+    locate(scoped, index, kb_opt, raw_id, cap, None)
+}
+
+/// `locate_entry` for a worker that renews or releases its own lease. A bare id is accepted while
+/// another KB cannot be read if the lease shows which entry `holder` means (`lease_names_kb`).
+pub(crate) fn locate_leased_entry<'a>(
+    scoped: &ScopedLibrary<'a>,
+    index: &SqliteIndex,
+    kb_opt: Option<&str>,
+    raw_id: &str,
+    holder: &str,
+) -> Result<(&'a KbHandle, String, String), FesError> {
+    locate(
+        scoped,
+        index,
+        kb_opt,
+        raw_id,
+        Capability::Claim,
+        Some(holder),
+    )
+}
+
+/// Whether `holder` has an active lease on `raw_id` in `found` and on no other entry with that id.
+///
+/// The lease store is outside the KBs, so it also shows a lease in the KB that cannot be read. A
+/// path does not count, because that KB may have another id there. Neither does `<kb>:<id>` with
+/// the unreadable KB's own name, which only looks like an id of `found`.
+fn lease_names_kb(
+    scoped: &ScopedLibrary<'_>,
+    index: &SqliteIndex,
+    found: &KbHandle,
+    raw_id: &str,
+    holder: &str,
+) -> Result<bool, FesError> {
+    let unreadable = scoped.unreadable_write_targets(Capability::Claim);
+    let names_unreadable_kb = fes2_model::split_entry_ref(raw_id)
+        .0
+        .is_some_and(|kb| unreadable.contains(&kb));
+    if names_unreadable_kb || is_md_path_ref(raw_id) {
+        return Ok(false);
+    }
+    let held_in = index.kb_roots_leased_by(raw_id, holder)?;
+    Ok(held_in == [found.lease_key(raw_id).kb_root_key])
+}
+
+fn locate<'a>(
+    scoped: &ScopedLibrary<'a>,
+    index: &SqliteIndex,
+    kb_opt: Option<&str>,
+    raw_id: &str,
+    cap: Capability,
+    lease_holder: Option<&str>,
+) -> Result<(&'a KbHandle, String, String), FesError> {
     let (prefix_kb, split_tail) = fes2_model::split_entry_ref(raw_id);
     // An explicit entry ID (ADR-0042) may itself contain `:` (e.g. `draft-conductor:foo:0`).
     // Treat `<prefix>:<tail>` as a KB-qualified handle only when `<prefix>` is a readable KB;
@@ -131,7 +184,15 @@ pub(crate) fn locate_entry<'a>(
         1 => {
             let (h, paths) = matches.remove(0);
             scoped.require_capability(h.name(), cap)?;
-            scoped.require_no_unreadable_rival(h.name(), id_or_path, cap)?;
+            if let Err(refusal) = scoped.require_no_unreadable_rival(h.name(), id_or_path, cap) {
+                let leased = match lease_holder {
+                    Some(holder) => lease_names_kb(scoped, index, h, raw_id, holder)?,
+                    None => false,
+                };
+                if !leased {
+                    return Err(refusal);
+                }
+            }
             if paths.len() == 1 {
                 Ok((h, id_or_path.to_owned(), paths[0].clone()))
             } else {

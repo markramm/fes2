@@ -300,7 +300,7 @@ impl<'a> ScopedLibrary<'a> {
     }
 
     /// Names of the unreadable KBs that `cap` could write to; none for a read.
-    fn unreadable_write_targets(&self, cap: Capability) -> Vec<&'a str> {
+    pub(crate) fn unreadable_write_targets(&self, cap: Capability) -> Vec<&'a str> {
         if cap == Capability::Read {
             return Vec::new();
         }

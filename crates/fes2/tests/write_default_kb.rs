@@ -236,6 +236,134 @@ fn a_write_by_bare_id_is_refused_while_another_kb_cannot_be_read() {
     assert_eq!(val["ready"], true, "nobody holds a lease: {val} {stderr}");
 }
 
+impl Fixture {
+    fn queue(&self, command: &str) -> Value {
+        let args: Vec<&str> = command.split(' ').collect();
+        let (code, val, stderr) = self.run(&self.root(), &[&["queue"], &args[..]].concat());
+        assert_eq!(code, 0, "{command}: {val} {stderr}");
+        val
+    }
+
+    /// The worker that holds `same` in `alpha`, or null.
+    fn holder(&self) -> Value {
+        self.queue("check-ready alpha:same")["active_lease"]["worker_id"].clone()
+    }
+}
+
+/// The lease shows which copy the worker means, so an unrelated KB going down must not cost it the
+/// lease. Another worker's lease in that KB changes nothing.
+#[test]
+fn a_lease_holder_can_renew_and_release_by_bare_id_while_another_kb_cannot_be_read() {
+    for beta_is_leased in [false, true] {
+        let fx = Fixture::with_same_in_both();
+        let claimed = fx.queue("claim alpha:same --worker w --ttl 60");
+        if beta_is_leased {
+            fx.queue("claim beta:same --worker other");
+        }
+        std::fs::remove_dir_all(fx.kb("beta")).unwrap();
+
+        let renewed = fx.queue("heartbeat same --worker w --ttl 6000");
+        assert_eq!(renewed["kb"], "alpha", "{renewed}");
+        let expiry = |val: &Value| val["lease"]["expires_at"].as_str().unwrap().to_owned();
+        assert!(expiry(&renewed) > expiry(&claimed), "{claimed} {renewed}");
+
+        let released = fx.queue("release same --worker w");
+        assert_eq!(released["action"], "released", "{released}");
+        assert_eq!(released["kb"], "alpha", "{released}");
+        assert_eq!(fx.holder(), Value::Null);
+    }
+}
+
+#[test]
+fn a_lease_allows_nothing_else_by_bare_id_while_another_kb_cannot_be_read() {
+    let fx = Fixture::with_same_in_both();
+    fx.queue("claim alpha:same --worker w");
+    std::fs::remove_dir_all(fx.kb("beta")).unwrap();
+
+    for command in [
+        "queue heartbeat same --worker other",
+        "queue release same --worker other",
+        "queue release same --worker other --force",
+        "queue release same --worker w --force",
+        "queue heartbeat notes/same.md --worker w",
+        "queue release notes/same.md --worker w",
+        "queue claim same --worker w",
+        "queue transition same done --worker w",
+        "orient same --claim w",
+        "patch same --set title=Changed",
+        "delete same --force",
+    ] {
+        fx.assert_id_refused(&fx.root(), command);
+        assert_eq!(fx.holder(), "w", "{command}");
+    }
+}
+
+#[test]
+fn a_lease_that_has_expired_does_not_name_the_kb() {
+    let fx = Fixture::with_same_in_both();
+    fx.queue("claim alpha:same --worker w --ttl 1");
+    std::fs::remove_dir_all(fx.kb("beta")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fx.assert_id_refused(&fx.root(), "queue heartbeat same --worker w");
+    fx.assert_id_refused(&fx.root(), "queue release same --worker w");
+}
+
+/// The worker holds both copies, so its lease does not say which one it means.
+#[test]
+fn a_worker_with_a_lease_in_the_unreadable_kb_too_must_name_the_kb() {
+    let fx = Fixture::with_same_in_both();
+    fx.queue("claim alpha:same --worker w");
+    fx.queue("claim beta:same --worker w");
+    std::fs::remove_dir_all(fx.kb("beta")).unwrap();
+    fx.assert_id_refused(&fx.root(), "queue heartbeat same --worker w");
+    fx.assert_id_refused(&fx.root(), "queue release same --worker w");
+    assert_eq!(fx.holder(), "w");
+    fx.queue("release alpha:same --worker w");
+}
+
+/// `beta:same` is an id in `alpha`, but it also names the entry `same` of `beta`.
+#[test]
+fn a_leased_id_that_looks_like_an_entry_of_the_unreadable_kb_is_refused() {
+    let fx = Fixture::new(&["alpha", "beta"], TWO);
+    let text = SAME.replace("id: same", "id: \"beta:same\"");
+    std::fs::write(fx.kb("alpha").join("notes/same.md"), text).unwrap();
+    fx.queue("claim alpha:beta:same --worker w");
+    std::fs::remove_dir_all(fx.kb("beta")).unwrap();
+    for verb in ["heartbeat", "release"] {
+        let args = ["queue", verb, "beta:same", "--worker", "w"];
+        let (code, val, stderr) = fx.run(&fx.root(), &args);
+        assert_eq!(code, 2, "{verb}: {val} {stderr}");
+        assert_eq!(val["error"]["code"], "INVALID_ARGUMENT", "{verb}: {val}");
+    }
+    fx.queue("release alpha:beta:same --worker w");
+}
+
+#[test]
+fn a_lease_does_not_pick_between_copies_that_can_be_read() {
+    let fx = Fixture::new(
+        &["alpha", "beta", "gamma"],
+        "alpha = \"alpha\"\nbeta = \"beta\"\ngamma = \"gamma\"\n",
+    );
+    std::fs::write(fx.kb("alpha").join("notes/same.md"), SAME).unwrap();
+    fx.queue("claim alpha:same --worker w");
+    std::fs::remove_dir_all(fx.kb("beta")).unwrap();
+    let heartbeat = ["queue", "heartbeat", "same", "--worker", "w"];
+
+    std::fs::write(fx.kb("gamma").join("notes/same.md"), SAME).unwrap();
+    let (code, val, stderr) = fx.run(&fx.root(), &heartbeat);
+    assert_eq!(code, 2, "{val} {stderr}");
+    let candidates = &val["error"]["candidate_kbs"];
+    assert_eq!(*candidates, serde_json::json!(["alpha", "gamma"]), "{val}");
+
+    std::fs::rename(
+        fx.kb("gamma").join("notes/same.md"),
+        fx.kb("alpha").join("notes/again.md"),
+    )
+    .unwrap();
+    let (_, val, stderr) = fx.run(&fx.root(), &heartbeat);
+    assert_eq!(val["error"]["code"], "AMBIGUOUS", "{val} {stderr}");
+}
+
 /// The index cannot tell that `beta` has the id, because `beta` was never indexed.
 #[test]
 fn a_claim_from_the_index_is_refused_while_another_kb_cannot_be_read() {

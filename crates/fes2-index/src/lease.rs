@@ -377,6 +377,32 @@ impl SqliteIndex {
         }))
     }
 
+    /// Root keys of all KBs, in any library, where `worker_id` has an active lease on `id`.
+    pub fn kb_roots_leased_by(&self, id: &str, worker_id: &str) -> Result<Vec<String>, FesError> {
+        let Some(conn) = self.lease_conn_ref()? else {
+            return Ok(Vec::new());
+        };
+        let mut stmt = conn
+            .prepare(
+                "SELECT kb, id, worker_id, run_id, claimed_at, heartbeat_at, expires_at, kb_root_key
+                 FROM idx_lease WHERE id = ?1 AND worker_id = ?2",
+            )
+            .map_err(sql_err)?;
+        let rows = stmt
+            .query_map(params![id, worker_id], |row| {
+                Ok((row_to_lease(row)?.1, row.get::<_, String>(7)?))
+            })
+            .map_err(sql_err)?;
+        let mut roots = Vec::new();
+        for row in rows {
+            let (expired, root_key) = row.map_err(sql_err)?;
+            if !expired {
+                roots.push(root_key);
+            }
+        }
+        Ok(roots)
+    }
+
     /// Lists all active leases matching the given `(kb_root_key, local_kb_name)` pairs,
     /// rewriting `LeaseRecord.kb` to the caller's local KB alias.
     pub fn list_active_leases_for_roots(
