@@ -37,7 +37,7 @@ use crate::queue::write_through::{
     heartbeat_claim_with_durable_refresh, release_disk_claim_locked, HeartbeatClaimParams,
     WriteThroughReleaseParams,
 };
-use crate::read::locate_entry;
+use crate::read::{locate_entry, locate_leased_entry};
 use crate::write::lock::exec_patch_for_expected_id;
 use fes2_index::SqliteIndex;
 use fes2_model::{
@@ -234,8 +234,9 @@ pub fn exec_queue_heartbeat(
     index: &mut SqliteIndex,
     req: &QueueHeartbeatRequest,
 ) -> Result<LeaseOutcome, FesError> {
+    let worker = effective_worker(Some(&req.worker_id), scoped);
     let (handle, clean_id, rel_path) =
-        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Claim)?;
+        locate_leased_entry(scoped, index, req.kb.as_deref(), &req.id, worker)?;
     let info = require_claimable_entry(handle, index, &clean_id, Some(&rel_path))?;
     if info.tspec.is_status_settled(&info.disk_status) {
         return Err(FesError::new(
@@ -248,7 +249,6 @@ pub fn exec_queue_heartbeat(
         )
         .with_suggestion("Settled items cannot be leased or heartbeated."));
     }
-    let worker = effective_worker(Some(&req.worker_id), scoped);
     let lease = heartbeat_claim_with_durable_refresh(
         scoped,
         index,
@@ -275,10 +275,15 @@ pub fn exec_queue_release(
     index: &mut SqliteIndex,
     req: &QueueReleaseRequest,
 ) -> Result<LeaseOutcome, FesError> {
-    let (handle, clean_id, rel_path) =
-        locate_entry(scoped, index, req.kb.as_deref(), &req.id, Capability::Claim)?;
-    let info = require_claimable_entry(handle, index, &clean_id, Some(&rel_path))?;
     let caller = effective_worker(req.worker_id.as_deref(), scoped);
+    let kb = req.kb.as_deref();
+    // `--force` may end another worker's lease, so the caller's own lease does not vouch for it.
+    let (handle, clean_id, rel_path) = if req.force {
+        locate_entry(scoped, index, kb, &req.id, Capability::Claim)?
+    } else {
+        locate_leased_entry(scoped, index, kb, &req.id, caller)?
+    };
+    let info = require_claimable_entry(handle, index, &clean_id, Some(&rel_path))?;
     let _ = ensure_lease_owner_or_force(
         &LeaseOwnerCheck {
             handle,

@@ -7,7 +7,7 @@ effort: XS
 kind: bug
 priority: low
 rank: 17
-status: review
+status: done
 touches:
   - fes2-engine
 tags:

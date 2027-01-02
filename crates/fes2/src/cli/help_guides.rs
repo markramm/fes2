@@ -257,6 +257,10 @@ paired with declarative `kb.yaml` `state_machine` rules.
   - Default WAL leases expire automatically after `--ttl` seconds (no stale Git diffs on crash).
   - `--durable` also patches frontmatter (`status`/`assignee`) and appends a meta claim record.
 
+  While a writable KB cannot be read, name the KB in every write (`--kb <kb>` or `<kb>:<id>`).
+  Only the lease holder's own `heartbeat` and `release` (without `--force`) still accept a bare <id>,
+  and only if it has no lease on the same id in the unreadable KB.
+
 3. SUBMITTING, REVIEWING, PARKING, AND ABSORBING
   fes queue submit <id> --worker worker-a --note \"PR ready; tests green\"
   fes queue review <id> --approve --reviewer rev-a --reason \"...\"

@@ -233,7 +233,11 @@ fn collect_deleted_entry_paths(
         0 => Err(not_found_err),
         1 => {
             let found = matches.remove(0);
-            scoped.require_capability(found.handle.name(), Capability::Admin)?;
+            let kb = found.handle.name();
+            scoped.require_capability(kb, Capability::Admin)?;
+            if effective_kb.is_none() {
+                scoped.require_no_unreadable_rival(kb, id_part, Capability::Admin)?;
+            }
             same_repo_root(&mut acc.repo_root, &found.repo_root)?;
             for path in found.paths {
                 acc.insert_path(found.handle.name(), path);

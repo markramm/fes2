@@ -7,7 +7,7 @@ effort: M
 kind: feature
 priority: high
 rank: 10
-status: review
+status: done
 touches:
   - fes2-engine
   - fes2-index
