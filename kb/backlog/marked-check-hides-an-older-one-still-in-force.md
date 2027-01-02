@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: low
 rank: 0
-status: review
+status: done
 ---
 
 # A check still in force goes stale with no warning when a marker names the one that replaced it
@@ -34,5 +34,5 @@ Option 2, by the maintainer on 2026-12-29: retire marked records first, then let
 
 ## Acceptance Criteria
 
-- [ ] The maintainer has chosen, and `docs/meta-format.md` §5.1 states the rule.
-- [ ] A test pins the case above, and `kb_meta`, `fes meta list`, the epistemic state, `fes lint` and `verification.state` agree on it.
+- [x] The maintainer has chosen, and `docs/meta-format.md` §5.1 states the rule.
+- [x] A test pins the case above, and `kb_meta`, `fes meta list`, the epistemic state, `fes lint` and `verification.state` agree on it.

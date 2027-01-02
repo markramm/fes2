@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: high
 rank: 5
-status: review
+status: done
 ---
 
 # fes meta inline must mark the records it writes back
@@ -28,6 +28,6 @@ status: review
 
 ## Acceptance criteria
 
-- [ ] Each of the four cases above has a test and gives the right result.
-- [ ] Running inline twice changes nothing the second time and reports nothing stale.
-- [ ] Migrate, inline, migrate returns every value.
+- [x] Each of the four cases above has a test and gives the right result.
+- [x] Running inline twice changes nothing the second time and reports nothing stale.
+- [x] Migrate, inline, migrate returns every value.

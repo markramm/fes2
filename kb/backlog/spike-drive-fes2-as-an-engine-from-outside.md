@@ -7,7 +7,7 @@ effort: M
 kind: spike
 priority: medium
 rank: 15
-status: review
+status: done
 touches:
   - fes2-surfaces
   - fes2-engine

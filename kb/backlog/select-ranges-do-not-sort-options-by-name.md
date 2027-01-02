@@ -6,8 +6,8 @@ summary: "priority>=high returns high, low and medium and leaves out critical, w
 effort: S
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 24
+status: accepted
 touches:
   - fes2-index
   - fes2-engine
@@ -40,6 +40,10 @@ queue_inspect {"action":"ready","where":["priority>=high"]}      -> i-high, i-me
 ```
 
 `fes query --where 'priority>=high' --ids` gives the same three entries as the first call.
+
+## Decision
+
+Mark, 2027-01-02: Refuse a range on a `select` field, with an error that lists the options and suggests `IN`.
 
 ## Acceptance Criteria
 

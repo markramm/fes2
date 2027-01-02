@@ -4,8 +4,8 @@ title: "Migrating into a used output directory must keep the source's order"
 type: backlog_item
 kind: bug
 priority: low
-rank: 0
-status: proposed
+rank: 13
+status: accepted
 ---
 
 # Migrating into a used output directory must keep the source's order

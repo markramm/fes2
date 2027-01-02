@@ -6,8 +6,8 @@ summary: "`fes artifact verify` reports a missing artifact for a `provenance.sou
 effort: S
 kind: bug
 priority: low
-rank: 0
-status: proposed
+rank: 22
+status: accepted
 touches:
   - fes2-engine
   - fes2-index

@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: medium
 rank: 9
-status: review
+status: done
 ---
 
 # verify-red must not test HEAD with code built from the base
@@ -24,3 +24,5 @@ Give the base run its own target directory, or force the workspace crates to reb
 
 - [x] `verify-red` passes for a test that fails on the base and passes on the working tree, when the working tree was built before and not touched since.
 - [x] After `verify-red`, `cargo test` in the working tree runs the working tree's code.
+
+Left to its own ticket: in a linked worktree the script exits 1 after the red and green runs, because it cannot write its receipt. See [[verify-red-receipt-in-linked-worktrees]].

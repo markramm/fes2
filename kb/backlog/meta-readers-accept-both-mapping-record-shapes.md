@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: medium
 rank: 2
-status: review
+status: done
 ---
 
 # Read a mapping sub-key record the same way in kb_meta and --with-meta-fields
@@ -25,6 +25,8 @@ Use one matcher for both readers that accepts both shapes, and have `fes migrate
 
 ## Acceptance Criteria
 
-- [ ] A record of either shape gives the same value through `--with-meta-fields`, `kb_meta` and `fes meta inline`.
-- [ ] `fes migrate` writes the shared shape, and ledgers already written in the old shape still read.
-- [ ] One test runs both shapes through both readers.
+- [x] A record of either shape gives the same value through `--with-meta-fields`, `kb_meta` and `fes meta inline`.
+- [x] `fes migrate` writes the shared shape, and ledgers already written in the old shape still read.
+- [x] One test runs both shapes through both readers.
+
+Left to its own ticket: a later record with an explicit null clears the value in `kb_meta` only, for either shape. See [[a-cleared-check-comes-back-in-meta-fields]].

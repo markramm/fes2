@@ -7,7 +7,7 @@ effort: L
 kind: feature
 priority: high
 rank: 14
-status: review
+status: done
 subtask_of: conformance-suite-as-a-versioned-standard
 tracks:
   - adr-0001

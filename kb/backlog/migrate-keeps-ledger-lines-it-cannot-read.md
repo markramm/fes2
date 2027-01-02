@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: medium
 rank: 2
-status: review
+status: done
 ---
 
 # Migrate must keep ledger lines it cannot read
@@ -29,5 +29,7 @@ Append to the ledger's bytes, as `fes meta inline` does. Write a new record with
 
 ## Acceptance Criteria
 
-- [ ] After the steps above, `note` does not come back and the damaged line is still in the ledger.
-- [ ] `fes migrate` never changes a line that is already in a ledger.
+- [x] After the steps above, `note` does not come back and the damaged line is still in the ledger.
+- [x] `fes migrate` never changes a line that is already in a ledger.
+
+Left to its own ticket: `fes migrate` takes no write lock, so a line that another command adds while it runs can be lost. See [[migrate-takes-the-kb-write-lock]].

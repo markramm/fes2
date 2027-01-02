@@ -4,8 +4,8 @@ title: Migrating over an entry deleted in the output must return its values
 type: backlog_item
 kind: bug
 priority: low
-rank: 0
-status: proposed
+rank: 12
+status: accepted
 ---
 
 # Migrating over an entry deleted in the output must return its values

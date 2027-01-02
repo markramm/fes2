@@ -4,7 +4,8 @@ title: "`fes claims` calls a record that an inlined marker names stale"
 type: backlog_item
 kind: bug
 priority: medium
-status: proposed
+status: accepted
+rank: 17
 ---
 
 # `fes claims` calls a record that an inlined marker names stale

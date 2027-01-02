@@ -4,8 +4,8 @@ title: A sub-key declared under a declared parent must not strand the parent
 type: backlog_item
 kind: bug
 priority: low
-rank: 0
-status: proposed
+rank: 15
+status: accepted
 ---
 
 # A sub-key declared under a declared parent must not strand the parent

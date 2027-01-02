@@ -45,7 +45,7 @@ pub use epistemic::sql::{
 pub use fes2_model::{INDEX_SCHEMA_VERSION, INDEX_SCHEMA_VERSION_BASE, LEASE_SCHEMA_VERSION};
 pub use fs_scan::{canonical_index_dump, readme_files};
 pub use index_fallback::IndexedEntryRecord;
-pub use lease::{ClaimLeaseOutcome, LeaseKey};
+pub use lease::{ClaimLeaseOutcome, HeldLease, LeaseKey};
 pub use neighbors::{traverse_neighbors, NeighborsQuery};
 pub use protocol::read::haversine_km;
 pub use query::graph::{

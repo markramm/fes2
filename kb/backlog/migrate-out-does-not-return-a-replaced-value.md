@@ -4,8 +4,8 @@ title: Migrating into a used output directory must not return a replaced value
 type: backlog_item
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 10
+status: accepted
 ---
 
 # Migrating into a used output directory must not return a replaced value
