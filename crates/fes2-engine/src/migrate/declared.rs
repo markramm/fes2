@@ -4,21 +4,22 @@
 //! Only declared fields and sub-keys move. A KB with no `meta_fields:` moves nothing, keeps its
 //! `version:` (`1` stays `1`), and keeps the bytes of every entry. See ADR-0055.
 
-use crate::meta::inline::read_meta_ledger_for_dir;
+use crate::meta::inline::read_meta_ledger_bytes;
 use crate::migrate::config::load_kb_migrate_config;
+use crate::migrate::copies::merge_ledger_copies;
 use crate::migrate::extract::{extract_declared_meta_beside_ledger, DeclaredExtractResult};
 use crate::migrate::frontmatter::{
     parse_yaml_frontmatter_jcs, split_frontmatter_bytes, value_as_trimmed_string,
 };
 use crate::migrate::io::{filter_unencodable_meta_entries, resolve_contained_dest_dir};
-use crate::migrate::merge::merge_ledger_copies;
 use crate::migrate::schema_synth::{
     existing_or_synthesized_kb_yaml, raw_yaml_declares_meta_fields, DeclaredSchemaObservation,
 };
 use crate::migrate::walk::{collect_markdown_files, rel_display};
 use crate::migrate::{DiscoveredKb, PreparedEntry, PreparedKb};
 use fes2_model::{
-    EntryId, EntryKey, ErrorCode, FesError, KbSchema, MetaRecord, MigrateOutcome, MigrateRequest,
+    parse_meta_jsonl_bytes_tolerant, EntryId, EntryKey, ErrorCode, FesError, KbSchema, MetaRecord,
+    MigrateOutcome, MigrateRequest,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -354,20 +355,18 @@ fn extract_declared_for_file(
     Ok(extracted)
 }
 
-/// The records the moved ones will be added to: those of the KB at `source`, merged into those an
-/// earlier run left at `dest`.
+/// The records after the last deletion in the ledger that the moved ones will be added to: that of
+/// the KB at `source`, merged into the one an earlier run left at `dest`.
 fn ledger_before_move(
     (source, dest): (&Path, &Path),
     eid: &str,
 ) -> Result<Vec<MetaRecord>, FesError> {
-    let from_source = read_meta_ledger_for_dir(source, eid)?.all_records;
-    if source == dest {
-        return Ok(from_source);
+    let mut raw = read_meta_ledger_bytes(source, eid)?;
+    if source != dest {
+        let output = read_meta_ledger_bytes(dest, eid)?;
+        if !output.is_empty() {
+            raw = merge_ledger_copies(&output, &raw)?.bytes;
+        }
     }
-    let mut records = read_meta_ledger_for_dir(dest, eid)?.all_records;
-    if records.is_empty() {
-        return Ok(from_source);
-    }
-    merge_ledger_copies(&mut records, &from_source);
-    Ok(records)
+    Ok(parse_meta_jsonl_bytes_tolerant(&raw).active_records)
 }

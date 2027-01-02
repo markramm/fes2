@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: medium
 rank: 2
-status: accepted
+status: review
 ---
 
 # Migrate must keep ledger lines it cannot read

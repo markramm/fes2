@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: low
 rank: 0
-status: accepted
+status: review
 ---
 
 # A check still in force goes stale with no warning when a marker names the one that replaced it
