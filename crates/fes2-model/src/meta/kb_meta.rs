@@ -16,9 +16,9 @@
 
 use crate::jcs::{
     compute_entry_content_hash, compute_entry_content_hash_from_parts, compute_field_value_hash,
-    compute_item_value_hash,
 };
 use crate::meta::decl::MetaFieldDecl;
+use crate::meta::hashed::{field_value_hashes, item_value_hashes, HashedValue};
 use crate::meta::ledger::active_records_after_delete;
 use crate::meta::mapping::MappingRecord;
 use crate::meta::rebuild::{
@@ -56,7 +56,7 @@ struct PartitionedSpecs {
 pub struct EntryText<'a> {
     pub raw: &'a str,
     /// Gives the value of a field, or of a dotted path, as `fes meta verify` hashes it.
-    pub hashed_value: &'a dyn Fn(&str) -> Option<Value>,
+    pub hashed_value: HashedValue<'a>,
 }
 
 /// A list item's primary key, its explicit id, and the hashes a record of it may hold.
@@ -187,22 +187,16 @@ fn index_file_list_items(
     text: Option<EntryText<'_>>,
 ) -> (Vec<ItemKeyHashes>, Vec<Map<String, Value>>) {
     let from_text = text.and_then(|t| (t.hashed_value)(field));
-    let from_text = from_text.as_ref().and_then(Value::as_array);
     let indexed = items
         .iter()
-        .enumerate()
-        .map(|(idx, item)| {
+        .zip(item_value_hashes(field, items, from_text.as_ref()))
+        .map(|(item, hashes)| {
             let explicit_id = extract_item_id(item);
             let primary_key = if field.eq_ignore_ascii_case("sources") {
                 extract_source_ref(item)
             } else {
                 explicit_id.clone()
             };
-            let hashes = [Some(item), from_text.and_then(|arr| arr.get(idx))]
-                .into_iter()
-                .flatten()
-                .filter_map(|v| compute_item_value_hash(field, v).ok())
-                .collect();
             (primary_key, explicit_id, hashes)
         })
         .collect();
@@ -420,15 +414,9 @@ fn process_map_split_record(
         acc.out.stale.push(rec.id.clone());
         return;
     };
-    // Pyrite and `fes migrate` hash a plain timestamp in UTC. A record may instead hold the hash of
-    // the time as written, which `rebuild_meta_fields` accepts. Each is a hash of what the file
-    // says now, so either one lets the values attach.
     let from_text = acc.text.and_then(|t| (t.hashed_value)(sk));
-    let fresh = [Some(file_val), from_text.as_ref()]
-        .into_iter()
-        .flatten()
-        .any(|v| compute_field_value_hash(sk, v).ok() == rec.value_hash);
-    if !fresh {
+    let hashes = field_value_hashes(sk, file_val, from_text.as_ref());
+    if !rec.value_hash.as_ref().is_some_and(|h| hashes.contains(h)) {
         acc.out.stale.push(rec.id.clone());
         return;
     }

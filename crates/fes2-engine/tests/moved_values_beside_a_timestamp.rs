@@ -1,0 +1,279 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! A value moved out from beside a plain timestamp with an offset is read and restored. Its record
+//! holds the hash of the time in UTC, and the parsed frontmatter holds the time as written.
+
+use crate::meta_inline_markers::{frontmatter, Kb};
+use fes2_model::{
+    compute_field_value_hash, compute_item_value_hash, parse_yaml_to_jcs_json, ClaimItem,
+    ClaimsRequest, EntryProjection, GetRequest, Outcome, QueryRequest, Request,
+};
+use serde_json::{json, Value};
+
+const AT: &str = "2026-01-01T10:00:00+02:00";
+const LATER: &str = "2026-01-01T11:00:00+02:00";
+
+fn claim(id: &str, moved: &str) -> String {
+    format!("  - id: {id}\n    assertion: x\n    at: {AT}\n{moved}")
+}
+
+fn claims(kb: &Kb) -> Vec<ClaimItem> {
+    let Outcome::Claims(out) = kb
+        .engine()
+        .execute(Request::Claims(ClaimsRequest {
+            id: "n1".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+    else {
+        panic!("expected Outcome::Claims");
+    };
+    out.claims
+}
+
+fn get_from_index(kb: &Kb) -> EntryProjection {
+    kb.engine()
+        .execute(Request::Sync {
+            kb: None,
+            embed: false,
+        })
+        .unwrap();
+    let Outcome::Entry(got) = kb
+        .engine()
+        .execute(Request::Get(GetRequest {
+            id: "n1".into(),
+            with_meta_fields: true,
+            from_index: true,
+            ..Default::default()
+        }))
+        .unwrap()
+    else {
+        panic!("expected Outcome::Entry");
+    };
+    *got
+}
+
+fn queried_meta_fields(kb: &Kb) -> Value {
+    let Outcome::Query(out) = kb
+        .engine()
+        .execute(Request::Query(QueryRequest {
+            with_meta_fields: true,
+            ..Default::default()
+        }))
+        .unwrap()
+    else {
+        panic!("expected Outcome::Query");
+    };
+    json!(out.hits[0].meta_fields)
+}
+
+/// Asserts that every read of the entry gives `value` at `path`, or that all call `id` stale.
+fn assert_reads_agree(kb: &Kb, path: &str, value: Option<&str>, id: &str) {
+    for got in [kb.get(), get_from_index(kb)] {
+        let view = got.kb_meta.unwrap();
+        let fields = [json!(got.meta_fields), json!(view.fields)];
+        for fields in fields {
+            let found = fields.pointer(path).and_then(Value::as_str);
+            assert_eq!(found, value, "{path} in {fields}");
+        }
+        let stale: Vec<&str> = got
+            .meta_field_stale
+            .iter()
+            .map(|s| s.record_id.as_str())
+            .collect();
+        let want: &[&str] = if value.is_some() { &[] } else { &[id] };
+        assert_eq!(stale, want);
+        assert_eq!(view.stale, want);
+    }
+    let queried = queried_meta_fields(kb);
+    let found = queried.pointer(path).and_then(Value::as_str);
+    assert_eq!(found, value, "{path} in {queried}");
+}
+
+fn record(id: &str, field: &str, hash: String, data: Value) -> Value {
+    json!({
+        "id": id, "ts": "2026-02-01T09:00:00Z", "author": "pyrite", "kind": "comment",
+        "target": format!("field:{field}"), "note": "", "value_hash": hash, "data": data
+    })
+}
+
+/// The hash of the mapping `prov` in `fields`, with plain times in UTC.
+fn utc_mapping_hash(fields: &str) -> String {
+    let value = parse_yaml_to_jcs_json(fields).unwrap();
+    compute_field_value_hash("prov", &value["prov"]).unwrap()
+}
+
+#[test]
+fn inline_restores_what_migrate_moved_out_of_a_list_item() {
+    for (declared, fields) in [
+        (
+            "claims[].outcome",
+            format!("claims:\n{}", claim("c1", "    outcome: verified\n")),
+        ),
+        (
+            "sources[].verified_by",
+            format!(
+                "sources:\n  - url: https://example.org/1\n    at: {AT}\n    verified_by: ed\n"
+            ),
+        ),
+        (
+            "claims[].outcome",
+            format!("claims: [{{id: c1, at: {AT}, outcome: verified}}]\n"),
+        ),
+    ] {
+        let kb = Kb::new(&[declared], &fields);
+        let before = frontmatter(&kb.file());
+        kb.migrate();
+        assert_ne!(frontmatter(&kb.file()), before, "nothing moved");
+        let out = kb.inline();
+        assert!(out.stale_records.is_empty(), "{out:?}");
+        assert_eq!(frontmatter(&kb.file()), before);
+        kb.assert_nothing_stale();
+        let (file, ledger) = (kb.file(), kb.ledger());
+        kb.inline();
+        assert_eq!((kb.file(), kb.ledger()), (file, ledger), "a second inline");
+    }
+}
+
+#[test]
+fn every_view_gives_the_value_of_a_list_item_until_the_time_changes() {
+    let fields = format!("claims:\n{}", claim("c1", "    outcome: verified\n"));
+    let kb = Kb::new(&["claims[].outcome"], &fields);
+    kb.migrate();
+    let id = kb.records()[0]["id"].as_str().unwrap().to_owned();
+
+    assert_reads_agree(&kb, "/claims/0/outcome", Some("verified"), &id);
+    let got = claims(&kb).remove(0).verification;
+    assert_eq!(got.outcome.as_deref(), Some("verified"));
+    assert!(!got.stale, "{got:?}");
+
+    kb.edit(AT, LATER);
+    assert_reads_agree(&kb, "/claims/0/outcome", None, &id);
+    assert!(claims(&kb)[0].verification.stale);
+    let out = kb.inline();
+    assert_eq!(out.stale_records.len(), 1, "{out:?}");
+    assert!(!kb.file().contains("outcome"), "{}", kb.file());
+
+    // Once the value is back, the file gives it and the record is history.
+    kb.edit(LATER, AT);
+    kb.inline();
+    let got = claims(&kb).remove(0).verification;
+    assert_eq!(got.outcome.as_deref(), Some("verified"));
+    assert!(!got.stale, "{got:?}");
+    assert_eq!(got.record_id, None);
+}
+
+#[test]
+fn every_view_gives_the_value_of_a_mapping_until_the_time_changes() {
+    let fields = format!("prov:\n  at: {AT}\n");
+    let kb = Kb::new(&["prov.a"], &fields);
+    let data = json!({"source_key": "prov", "a": "one"});
+    kb.write_ledger(&[record("r-1", "prov", utc_mapping_hash(&fields), data)]);
+    assert_reads_agree(&kb, "/prov/a", Some("one"), "r-1");
+
+    kb.edit(AT, LATER);
+    assert_reads_agree(&kb, "/prov/a", None, "r-1");
+    assert_eq!(kb.inline().stale_records.len(), 1);
+
+    kb.edit(LATER, AT);
+    let out = kb.inline();
+    assert!(out.stale_records.is_empty(), "{out:?}");
+    assert_eq!(
+        frontmatter(&kb.file())["prov"],
+        json!({"at": AT, "a": "one"})
+    );
+    kb.assert_nothing_stale();
+}
+
+/// Inline writes the whole list or mapping again, which puts the time in quotes and so changes its
+/// hash. What it did not write back must stay in force.
+#[test]
+fn inline_keeps_the_other_records_beside_the_time_in_force() {
+    let fields = format!(
+        "claims:\n{}{}",
+        claim("c1", "    outcome: verified\n    read: fetched\n"),
+        claim("c2", "    read: cached\n")
+    );
+    let kb = Kb::new(&["claims[].outcome", "claims[].read"], &fields);
+    let before = frontmatter(&kb.file());
+    kb.migrate();
+    kb.declare(&["claims[].outcome"]);
+    let out = kb.inline();
+    assert!(out.stale_records.is_empty(), "{out:?}");
+    assert!(!kb.file().contains("read: "), "{}", kb.file());
+
+    kb.declare(&["claims[].outcome", "claims[].read"]);
+    kb.assert_nothing_stale();
+    kb.inline();
+    assert_eq!(frontmatter(&kb.file()), before);
+
+    let fields = format!("prov:\n  at: {AT}\n");
+    let kb = Kb::new(&["prov.a"], &fields);
+    let data = json!({"source_key": "prov", "a": "one", "b": "two"});
+    kb.write_ledger(&[record("r-1", "prov", utc_mapping_hash(&fields), data)]);
+    kb.inline();
+    kb.declare(&["prov.a", "prov.b"]);
+    kb.assert_nothing_stale();
+    kb.inline();
+    let want = json!({"at": AT, "a": "one", "b": "two"});
+    assert_eq!(frontmatter(&kb.file())["prov"], want);
+}
+
+#[test]
+fn inline_marks_a_value_already_back_beside_the_time() {
+    let fields = format!("prov:\n  at: {AT}\n");
+    let kb = Kb::new(&["prov.a"], &fields);
+    let data = json!({"source_key": "prov", "a": "one", "b": "two"});
+    kb.write_ledger(&[record("r-1", "prov", utc_mapping_hash(&fields), data)]);
+    let with_value = format!("{fields}  a: one\n");
+    kb.write(&with_value);
+    let file = kb.file();
+    let out = kb.inline();
+    assert!(out.stale_records.is_empty(), "{out:?}");
+    assert_eq!(kb.file(), file);
+    // The time is still plain, so the restated record holds the hash Pyrite takes.
+    let restated = kb.records().pop().unwrap();
+    assert_eq!(restated["supersedes"], "r-1");
+    assert_eq!(restated["value_hash"], utc_mapping_hash(&with_value));
+}
+
+/// A later record gives the value, whichever of the two hashes each one holds.
+#[test]
+fn the_later_record_wins_under_either_hash() {
+    let fields = format!("claims:\n{}", claim("c1", ""));
+    let utc = parse_yaml_to_jcs_json(&fields).unwrap()["claims"][0].clone();
+    let written = json!({"id": "c1", "assertion": "x", "at": AT});
+    for (first, second) in [(&utc, &written), (&written, &utc)] {
+        let kb = Kb::new(&["claims[].outcome"], &fields);
+        let rec = |id: &str, item: &Value, outcome: &str, read: &str| {
+            let hash = compute_item_value_hash("claims", item).unwrap();
+            let data =
+                json!({"source_key": "claims", "item_id": "c1", "outcome": outcome, "read": read});
+            record(id, "claims", hash, data)
+        };
+        kb.write_ledger(&[
+            rec("r-1", first, "disputed", "cached"),
+            rec("r-2", second, "verified", "fetched"),
+        ]);
+        kb.inline();
+        assert_eq!(frontmatter(&kb.file())["claims"][0]["outcome"], "verified");
+        kb.declare(&["claims[].outcome", "claims[].read"]);
+        kb.assert_nothing_stale();
+        kb.inline();
+        assert_eq!(frontmatter(&kb.file())["claims"][0]["read"], "fetched");
+    }
+}
+
+#[test]
+fn moving_a_second_sub_key_keeps_a_record_beside_the_time_in_force() {
+    let bare = format!("prov:\n  at: {AT}\n  b: two\n");
+    let kb = Kb::new(&["prov.a", "prov.b"], &bare);
+    let data = json!({"source_key": "prov", "a": "one"});
+    kb.write_ledger(&[record("r-1", "prov", utc_mapping_hash(&bare), data)]);
+    kb.migrate();
+    assert!(!kb.file().contains("b: two"), "{}", kb.file());
+    kb.assert_nothing_stale();
+    kb.inline();
+    let got = frontmatter(&kb.file());
+    assert_eq!(got["prov"]["a"], "one");
+    assert_eq!(got["prov"]["b"], "two");
+}

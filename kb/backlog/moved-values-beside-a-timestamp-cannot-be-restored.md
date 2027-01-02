@@ -6,7 +6,7 @@ effort: M
 kind: bug
 priority: high
 rank: 4
-status: accepted
+status: review
 touches:
   - fes2-model
   - fes2-engine
@@ -30,5 +30,5 @@ Give `rebuild_meta_fields` the file's text as `rebuild_kb_meta_with_text` takes 
 
 ## Acceptance Criteria
 
-- [ ] `fes migrate` followed by `fes meta inline` restores a sub-key of a list item that holds a plain timestamp with an offset.
-- [ ] `meta_fields`, `kb_meta` and the claims view agree on such a record, and all call it stale once the time changes.
+- [x] `fes migrate` followed by `fes meta inline` restores a sub-key of a list item that holds a plain timestamp with an offset.
+- [x] `meta_fields`, `kb_meta` and the claims view agree on such a record, and all call it stale once the time changes.

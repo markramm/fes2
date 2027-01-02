@@ -4,17 +4,15 @@
 //! still gives, or one whose mapping changed its hash, is restated in a new record whose
 //! `supersedes` names the old one. See ADR-0055 3.2, rules 2 and 4.
 
+use crate::meta::file_fields::{Fields, FileFields};
 use crate::meta::next_meta_record_id;
 use fes2_model::{
-    closed_split_keys_for_field, compute_field_value_hash, extract_record_item_key, get_nested_key,
-    live_meta_records, rebuild_meta_fields, remove_nested_key, FesError, MappingRecord,
-    MetaAttachment, MetaFieldDecl, MetaKind, MetaRecord,
+    closed_split_keys_for_field, extract_record_item_key, get_nested_key, live_meta_records,
+    FesError, MappingRecord, MetaAttachment, MetaFieldDecl, MetaKind, MetaRecord,
 };
 use fes2_patch::encode_meta_jsonl_line;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-
-type Fields = BTreeMap<String, Value>;
 
 pub(crate) const RESTATED_ID_PREFIX: &str = "m-rst-";
 
@@ -30,16 +28,16 @@ pub(crate) enum Change {
 /// Returns the records to append when `after` holds values that `base` lacks and `records` give.
 /// Empty when no record gave any of them.
 pub(crate) fn settle_values_back(
-    base: &Fields,
-    after: &Fields,
+    base: &FileFields,
+    after: &FileFields,
     change: Change,
     records: &[MetaRecord],
     declared: &[MetaFieldDecl],
 ) -> Vec<MetaRecord> {
-    let attachments = rebuild_meta_fields(base, records, declared).attachments;
+    let attachments = base.rebuild(records, declared).attachments;
     let back: BTreeMap<&str, &MetaAttachment> = attachments
         .iter()
-        .filter(|a| value_at(after, a).is_some())
+        .filter(|a| value_at(after.parsed(), a).is_some())
         .map(|a| (a.record_id.as_str(), a))
         .collect();
     let live = live_meta_records(records);
@@ -52,10 +50,13 @@ pub(crate) fn settle_values_back(
         return Vec::new();
     }
     let mut out = vec![inlined_marker(&retired)];
-    for (pos, rec) in live.iter().enumerate() {
-        if let Some(at) = back.get(rec.id.as_str()) {
-            out.extend(restate_item_rest(rec, at, after, &live[pos + 1..]));
-        }
+    let lists: BTreeSet<&str> = back
+        .values()
+        .filter(|a| a.item_index.is_some())
+        .map(|a| a.field.as_str())
+        .collect();
+    for field in lists {
+        out.extend(restate_item_rests(field, (base, after), &retired, &live));
     }
     let mappings: BTreeSet<&str> = back
         .values()
@@ -73,7 +74,7 @@ pub(crate) fn settle_values_back(
 /// Returns the records to append for values the file already holds just as the ledger gives them.
 /// An earlier release wrote no marker for them, or a run stopped before it wrote one.
 pub(crate) fn settle_values_already_back(
-    file: &Fields,
+    file: &FileFields,
     records: &[MetaRecord],
     declared: &[MetaFieldDecl],
 ) -> Vec<MetaRecord> {
@@ -96,8 +97,8 @@ pub(crate) fn settle_values_already_back(
 /// A restatement goes to the end of the ledger and outranks every record before it. When the change
 /// is already done, a record under the new hash gives the value readers see, so that one stands.
 pub(crate) fn restate_changed_mappings(
-    before: &Fields,
-    after: &Fields,
+    before: &FileFields,
+    after: &FileFields,
     change: Change,
     live: &[&MetaRecord],
 ) -> Vec<MetaRecord> {
@@ -109,18 +110,11 @@ pub(crate) fn restate_changed_mappings(
             continue;
         };
         let field = record.field;
-        let (Some(old @ Value::Object(_)), Some(new @ Value::Object(_))) =
-            (before.get(field), after.get(field))
-        else {
+        let new_hashes = after.mapping_hashes(field);
+        let (Some(new), Some(new_hash)) = (after.get(field), new_hashes.first()) else {
             continue;
         };
-        let (Ok(old_hash), Ok(new_hash)) = (
-            compute_field_value_hash(field, old),
-            compute_field_value_hash(field, new),
-        ) else {
-            continue;
-        };
-        if old_hash == new_hash || rec.value_hash.as_deref() != Some(old_hash.as_str()) {
+        if !holds_one_of(rec, &before.mapping_hashes(field)) || holds_one_of(rec, &new_hashes) {
             continue;
         }
         // An explicit null is not the value, so what it hides is kept.
@@ -129,7 +123,7 @@ pub(crate) fn restate_changed_mappings(
         let stands = |sub: &str| {
             change == Change::Done
                 && live.iter().any(|r| {
-                    r.value_hash.as_ref() == Some(&new_hash)
+                    holds_one_of(r, &new_hashes)
                         && given_value(r, field, &split_path(sub)).is_some()
                 })
         };
@@ -138,7 +132,7 @@ pub(crate) fn restate_changed_mappings(
             .into_iter()
             .partition(|k| in_file(k) || stands(k));
         if !kept.is_empty() {
-            out.push(restated(rec, new_hash, &gone));
+            out.push(restated(rec, new_hash.clone(), &gone));
         }
     }
     out
@@ -212,39 +206,70 @@ fn restated(rec: &MetaRecord, value_hash: String, gone: &BTreeSet<&str>) -> Meta
     new
 }
 
-/// Restates the split sub-keys of a retired item record that the file item does not hold.
-fn restate_item_rest(
-    rec: &MetaRecord,
-    at: &MetaAttachment,
-    after: &Fields,
-    later: &[&MetaRecord],
-) -> Option<MetaRecord> {
-    let item = after.get(&at.field)?.get(at.item_index?)?;
-    let item_key = extract_record_item_key(&at.field, rec);
-    // A restatement goes to the end of the ledger, so it must not outrank a later record.
-    let given_later = |sub: &str| {
-        later.iter().any(|r| {
-            source_key(r) == source_key(rec)
-                && r.value_hash == rec.value_hash
-                && extract_record_item_key(&at.field, r) == item_key
-                && r.data.get(sub).is_some_and(|v| !v.is_null())
-        })
-    };
-    let (kept, gone): (BTreeSet<&str>, BTreeSet<&str>) = closed_split_keys_for_field(&at.field)
-        .iter()
-        .copied()
-        .filter(|k| rec.data.contains_key(*k))
-        .partition(|k| item.get(k).is_none_or(Value::is_null) && !given_later(k));
-    let hash = rec.value_hash.clone()?;
-    (!kept.is_empty()).then(|| restated(rec, hash, &gone))
+/// Restates the split sub-keys that the items of the list `field` do not hold, for each record that
+/// is `retired` or that the change from `before` to `after` would make stale. Writing the list
+/// again puts a plain timestamp in quotes, which gives its item another hash.
+fn restate_item_rests(
+    field: &str,
+    (before, after): (&FileFields, &FileFields),
+    retired: &[&str],
+    live: &[&MetaRecord],
+) -> Vec<MetaRecord> {
+    let (old, new) = (before.item_hashes(field), after.item_hashes(field));
+    let mut out = Vec::new();
+    for (pos, rec) in live.iter().enumerate() {
+        if source_key(rec) != Some(field) {
+            continue;
+        }
+        let Some(idx) = old.iter().position(|hashes| holds_one_of(rec, hashes)) else {
+            continue;
+        };
+        let (Some(item), Some(new_hashes)) =
+            (after.get(field).and_then(|v| v.get(idx)), new.get(idx))
+        else {
+            continue;
+        };
+        let fresh = holds_one_of(rec, new_hashes);
+        if fresh && !retired.contains(&rec.id.as_str()) {
+            continue;
+        }
+        let hash = if fresh {
+            rec.value_hash.as_ref()
+        } else {
+            new_hashes.first()
+        };
+        let item_key = extract_record_item_key(field, rec);
+        // A restatement goes to the end of the ledger, so it must not outrank a later record.
+        let given_later = |sub: &str| {
+            live[pos + 1..].iter().any(|r| {
+                source_key(r) == Some(field)
+                    && holds_one_of(r, &old[idx])
+                    && extract_record_item_key(field, r) == item_key
+                    && r.data.get(sub).is_some_and(|v| !v.is_null())
+            })
+        };
+        let (kept, gone): (BTreeSet<&str>, BTreeSet<&str>) = closed_split_keys_for_field(field)
+            .iter()
+            .copied()
+            .filter(|k| rec.data.contains_key(*k))
+            .partition(|k| item.get(k).is_none_or(Value::is_null) && !given_later(k));
+        if let (false, Some(hash)) = (kept.is_empty(), hash) {
+            out.push(restated(rec, hash.clone(), &gone));
+        }
+    }
+    out
+}
+
+fn holds_one_of(rec: &MetaRecord, hashes: &[String]) -> bool {
+    rec.value_hash.as_ref().is_some_and(|h| hashes.contains(h))
 }
 
 /// `file` without each declared value that is equal to the one the ledger gives for it.
 fn without_values_already_back(
-    file: &Fields,
+    file: &FileFields,
     records: &[MetaRecord],
     declared: &[MetaFieldDecl],
-) -> Fields {
+) -> FileFields {
     let mut bare = file.clone();
     for decl in declared {
         match decl {
@@ -252,29 +277,29 @@ fn without_values_already_back(
                 bare.remove(field);
             }
             MetaFieldDecl::ListItemSubKey { field, subkey } => {
-                for item in items_mut(&mut bare, field) {
-                    remove_nested_key(item, std::slice::from_ref(subkey));
+                for idx in 0..list_len(file, field) {
+                    bare.remove_subkey(field, Some(idx), std::slice::from_ref(subkey));
                 }
             }
             MetaFieldDecl::SubKey { .. } => {}
         }
     }
-    let given = rebuild_meta_fields(&bare, records, declared).fields;
+    let given = bare.rebuild(records, declared).fields;
     let live = live_meta_records(records);
     let mut base = file.clone();
     for decl in declared {
         match decl {
             MetaFieldDecl::Whole(field) => {
-                if file.contains_key(field) && file.get(field) == given.get(field) {
+                if file.get(field).is_some() && file.get(field) == given.get(field) {
                     base.remove(field);
                 }
             }
             MetaFieldDecl::ListItemSubKey { field, subkey } => {
-                for (idx, item) in items_mut(&mut base, field).iter_mut().enumerate() {
-                    let ours = item.get(subkey);
+                for idx in 0..list_len(file, field) {
+                    let ours = file.get(field).and_then(|v| v.get(idx)?.get(subkey));
                     let theirs = given.get(field).and_then(|v| v.get(idx)?.get(subkey));
                     if ours.is_some() && ours == theirs {
-                        remove_nested_key(item, std::slice::from_ref(subkey));
+                        base.remove_subkey(field, Some(idx), std::slice::from_ref(subkey));
                     }
                 }
             }
@@ -284,11 +309,8 @@ fn without_values_already_back(
                     .rev()
                     .find_map(|r| given_value(r, field, subkeys));
                 let ours = file.get(field).and_then(|v| get_nested_key(v, subkeys));
-                if let (true, Some(mapping)) = (
-                    ours.is_some_and(|v| !v.is_null()) && ours == theirs,
-                    base.get_mut(field),
-                ) {
-                    remove_nested_key(mapping, subkeys);
+                if ours.is_some_and(|v| !v.is_null()) && ours == theirs {
+                    base.remove_subkey(field, None, subkeys);
                 }
             }
         }
@@ -296,11 +318,10 @@ fn without_values_already_back(
     base
 }
 
-fn items_mut<'a>(fields: &'a mut Fields, field: &str) -> &'a mut [Value] {
-    match fields.get_mut(field) {
-        Some(Value::Array(items)) => items,
-        _ => &mut [],
-    }
+fn list_len(file: &FileFields, field: &str) -> usize {
+    file.get(field)
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
 }
 
 fn value_at<'a>(fields: &'a Fields, at: &MetaAttachment) -> Option<&'a Value> {

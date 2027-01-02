@@ -180,7 +180,7 @@ value_hash = "sha256:" + lowercase_hex(SHA-256(utf8(JCS(normalized_value))))
 ### 4.1 YAML 1.2 Core Schema -> JSON Mapping
 
 1. Parse frontmatter under the YAML 1.2 core schema.
-2. **Dates and timestamps stay JSON strings** (e.g. `2026-04-12` -> `"2026-04-12"`). A plain (unquoted) timestamp with an offset becomes that instant in UTC (`2026-01-01T10:00:00+02:00` -> `"2026-01-01T08:00:00Z"`); a quoted one is a string and stays as written. `kb_meta` therefore hashes values from the file's text, not from parsed frontmatter.
+2. **Dates and timestamps stay JSON strings** (e.g. `2026-04-12` -> `"2026-04-12"`). A plain (unquoted) timestamp with an offset becomes that instant in UTC (`2026-01-01T10:00:00+02:00` -> `"2026-01-01T08:00:00Z"`); a quoted one is a string and stays as written. `kb_meta`, `meta_fields`, `fes claims` and `fes meta inline` therefore hash values from the file's text, not only from parsed frontmatter. A record that gives moved values attaches under the hash of the time in UTC or as written.
 3. **Non-finite floats (`NaN`, `.inf`, `-.inf`) MUST be rejected** — never emit `Infinity`, `-Infinity`, or `NaN`.
 4. Numbers serialize per RFC 8785 §3.2.2.3 (ECMAScript `Number::toString`: `-0.0` -> `0`, `1.0` -> `1`, `118.50` -> `118.5`, fixed decimal for `[1e-6, 1e21)`, exponential `e+`/`e-` otherwise).
 5. Strings serialize per RFC 8785 §3.2.2.2 (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `< 0x20` as `\u00xx`, all other Unicode scalar values emitted literally without escaping `/`).
@@ -291,7 +291,7 @@ A record written only to move values out of the entry file holds those values an
   - Runs `rebuild_meta_fields` and byte-preservingly patches rebuilt declared fields/sub-keys back into entry frontmatter.
   - Also restores a mapping that an earlier `fes migrate` removed after moving out its last key. Those records hold the hash of `{}`, and every other reader reports them as **stale**.
   - Writes the entry file first, then appends to the ledger one `work_log` record with `verdict: "inlined"` whose `data.inlined` names every record that gave a value now in the file. Those records are history from then on (§5.1).
-  - Restates what a named record still gives (a sub-key that is no longer declared) in a new record whose `supersedes` names the old one. When writing a sub-key changes a mapping's hash, restates every record that gives another sub-key of that mapping under the new hash.
+  - Restates what a named record still gives (a sub-key that is no longer declared) in a new record whose `supersedes` names the old one. When writing a sub-key changes a mapping's hash, restates every record that gives another sub-key of that mapping under the new hash. The same holds for a list item whose hash changes because its timestamp is written back in quotes.
   - Also marks records whose values the file already holds unchanged, as an earlier release or an interrupted run left them. A record whose value differs from the file's is left alone.
   - A second run appends nothing.
   - Leaves entries that share an `id` alone, with a warning, as `fes migrate` does: they share one ledger.

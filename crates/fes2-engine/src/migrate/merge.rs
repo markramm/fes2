@@ -1,5 +1,6 @@
 //! Plans the records a migration adds to a ledger that already holds some.
 
+use crate::meta::file_fields::FileFields;
 use crate::meta::inline_ledger::{restate_changed_mappings, source_key, unused_id, Change};
 use fes2_model::{
     closed_split_keys_for_field, extract_record_item_key, live_meta_records, mapping_record_data,
@@ -24,12 +25,15 @@ pub(crate) fn records_to_append(
     // `active_records` starts after the last deletion marker, also when that line is damaged.
     let mut all = ledger.active_records.clone();
     let held = all.len();
+    let live = live_meta_records(&all);
     let fields = |raw: &[u8]| {
         let text = std::str::from_utf8(raw).ok()?;
-        Some(parse_entry_lenient(text, entry_id).ok()?.fields)
+        let mappings = live.iter().filter_map(|r| MappingRecord::parse(r));
+        let entry = parse_entry_lenient(text, entry_id).ok()?;
+        Some(FileFields::new(entry, mappings.map(|m| m.field)))
     };
     if let (Some(b), Some(a)) = (fields(before), fields(after)) {
-        let restated = restate_changed_mappings(&b, &a, Change::Ahead, &live_meta_records(&all));
+        let restated = restate_changed_mappings(&b, &a, Change::Ahead, &live);
         all.extend(restated);
     }
     let ids = ledger.all_records.iter().map(|r| r.id.clone()).collect();

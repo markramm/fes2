@@ -4,8 +4,8 @@
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
 use fes2_model::{
-    rebuild_kb_meta_with_text, rebuild_meta_fields, records_retired_by_inline, Capability,
-    EntryHit, EntryId, EntryProjection, EntryText, FesError, KbMetaView, MetaFieldDecl, MetaRecord,
+    rebuild_kb_meta_with_text, rebuild_meta_fields_with_text, records_retired_by_inline,
+    Capability, EntryHit, EntryId, EntryProjection, EntryText, FesError, MetaFieldDecl, MetaRecord,
     MetaRecordWithStatus, SkippedMetaLine,
 };
 use fes2_patch::{
@@ -62,12 +62,13 @@ fn read_projected_file(handle: &KbHandle, proj: &EntryProjection) -> Option<Pars
     parse_entry_lenient(&raw, &proj.id).ok()
 }
 
-fn build_kb_meta(
+/// Sets `meta_fields` and `kb_meta` of `proj`, with what is stale or orphaned.
+fn set_meta_fields(
     handle: &KbHandle,
-    proj: &EntryProjection,
+    proj: &mut EntryProjection,
     records: &[MetaRecord],
     declared: &[MetaFieldDecl],
-) -> KbMetaView {
+) {
     let parsed = read_projected_file(handle, proj);
     // Each lookup parses the frontmatter, and many records can be about one field.
     let seen: RefCell<BTreeMap<String, Option<serde_json::Value>>> = RefCell::default();
@@ -82,7 +83,25 @@ fn build_kb_meta(
         raw: &p.raw,
         hashed_value: &hashed_value,
     });
-    rebuild_kb_meta_with_text(&proj.fields, &proj.body, records, declared, text)
+    let kb_meta = rebuild_kb_meta_with_text(&proj.fields, &proj.body, records, declared, text);
+    let rebuilt =
+        rebuild_meta_fields_with_text(&proj.fields, records, declared, Some(&hashed_value));
+    for st in &rebuilt.stale_records {
+        proj.warnings.push(format!(
+            "stale meta record '{}' for '{}': {}",
+            st.record_id, st.field, st.reason
+        ));
+    }
+    for orph in &rebuilt.orphaned_records {
+        proj.warnings.push(format!(
+            "orphaned meta record '{}' for '{}': {}",
+            orph.record_id, orph.field, orph.reason
+        ));
+    }
+    proj.meta_fields = Some(rebuilt.fields);
+    proj.kb_meta = Some(kb_meta);
+    proj.meta_field_stale = rebuilt.stale_records;
+    proj.meta_field_orphaned = rebuilt.orphaned_records;
 }
 
 /// Populates `EntryProjection.meta_fields` (and stale/orphan diagnostics + warnings)
@@ -117,24 +136,7 @@ pub(crate) fn hydrate_entry_meta_fields(
         push_unique_warning(&mut proj.warnings, warn);
     }
     let records = ledger.active_records;
-    let rebuilt = rebuild_meta_fields(&proj.fields, &records, &declared);
-    let kb_meta = build_kb_meta(handle, proj, &records, &declared);
-    for st in &rebuilt.stale_records {
-        proj.warnings.push(format!(
-            "stale meta record '{}' for '{}': {}",
-            st.record_id, st.field, st.reason
-        ));
-    }
-    for orph in &rebuilt.orphaned_records {
-        proj.warnings.push(format!(
-            "orphaned meta record '{}' for '{}': {}",
-            orph.record_id, orph.field, orph.reason
-        ));
-    }
-    proj.meta_fields = Some(rebuilt.fields);
-    proj.kb_meta = Some(kb_meta);
-    proj.meta_field_stale = rebuilt.stale_records;
-    proj.meta_field_orphaned = rebuilt.orphaned_records;
+    set_meta_fields(handle, proj, &records, &declared);
     Ok(())
 }
 
@@ -165,24 +167,7 @@ pub(crate) fn hydrate_indexed_entry_meta_fields(
         return Ok(());
     }
     let records = index.list_meta_records_for_entry(&proj.kb, &proj.id)?;
-    let rebuilt = rebuild_meta_fields(&proj.fields, &records, &declared);
-    let kb_meta = build_kb_meta(handle, proj, &records, &declared);
-    for st in &rebuilt.stale_records {
-        proj.warnings.push(format!(
-            "stale meta record '{}' for '{}': {}",
-            st.record_id, st.field, st.reason
-        ));
-    }
-    for orph in &rebuilt.orphaned_records {
-        proj.warnings.push(format!(
-            "orphaned meta record '{}' for '{}': {}",
-            orph.record_id, orph.field, orph.reason
-        ));
-    }
-    proj.meta_fields = Some(rebuilt.fields);
-    proj.kb_meta = Some(kb_meta);
-    proj.meta_field_stale = rebuilt.stale_records;
-    proj.meta_field_orphaned = rebuilt.orphaned_records;
+    set_meta_fields(handle, proj, &records, &declared);
     Ok(())
 }
 
@@ -209,15 +194,16 @@ pub(crate) fn hydrate_query_hits_meta_fields(
             hit.meta_fields = Some(BTreeMap::new());
             continue;
         };
-        let fm_fields = match handle.read_entry_raw(&hit.path) {
-            Ok(raw) => match parse_entry_lenient(&raw, &hit.id) {
-                Ok(parsed) => parsed.fields,
-                Err(_) => hit.fields.clone(),
-            },
-            Err(_) => hit.fields.clone(),
-        };
+        let parsed = handle
+            .read_entry_raw(&hit.path)
+            .and_then(|raw| parse_entry_lenient(&raw, &hit.id))
+            .ok();
+        let hashed_value =
+            |field: &str| resolve_strict_jcs_field_value(parsed.as_ref()?, field).ok()?;
+        let fields = parsed.as_ref().map_or(&hit.fields, |p| &p.fields);
         let records = handle.read_active_meta_records(&eid)?;
-        let rebuilt = rebuild_meta_fields(&fm_fields, &records, &declared);
+        let rebuilt =
+            rebuild_meta_fields_with_text(fields, &records, &declared, Some(&hashed_value));
         hit.meta_fields = Some(rebuilt.fields);
     }
     Ok(())

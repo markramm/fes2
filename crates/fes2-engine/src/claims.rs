@@ -11,11 +11,11 @@ use crate::read::meta::format_skipped_meta_warning;
 use fes2_index::epistemic::is_migrated_meta_record;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    compute_item_value_hash, extract_item_id, extract_record_item_key, is_internal_meta_record,
-    Capability, ClaimItem, ClaimVerificationState, ClaimsOutcome, ClaimsRequest, EntryId, FesError,
-    MetaKind, MetaRecord,
+    extract_item_id, extract_record_item_key, item_value_hashes, live_meta_records, Capability,
+    ClaimItem, ClaimVerificationState, ClaimsOutcome, ClaimsRequest, EntryId, FesError, MetaKind,
+    MetaRecord,
 };
-use fes2_patch::parse_entry_lenient;
+use fes2_patch::{parse_entry_lenient, resolve_strict_jcs_field_value};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -59,9 +59,15 @@ pub fn exec_claims(
     let duplicate_ids = collect_duplicate_claim_ids(raw_items, &mut warnings);
     let total_claims = raw_items.len();
 
+    let from_text = resolve_strict_jcs_field_value(&parsed, "claims")
+        .ok()
+        .flatten();
+    let hashes = item_value_hashes("claims", raw_items, from_text.as_ref());
+
     let mut claims = Vec::with_capacity(total_claims);
-    for (index_pos, item) in raw_items.iter().enumerate() {
-        let claim_item = build_claim_item(index_pos, item, &records_by_item, &duplicate_ids);
+    for (index_pos, (item, hashes)) in raw_items.iter().zip(&hashes).enumerate() {
+        let claim_item =
+            build_claim_item((index_pos, item), hashes, &records_by_item, &duplicate_ids);
         if matches_filters(&claim_item, req) {
             claims.push(claim_item);
         }
@@ -111,15 +117,8 @@ fn record_source_key(rec: &MetaRecord) -> Option<&str> {
 }
 
 fn group_active_claim_meta_records(active: &[MetaRecord]) -> BTreeMap<String, Vec<MetaRecord>> {
-    let superseded: BTreeSet<&str> = active
-        .iter()
-        .filter_map(|r| r.supersedes.as_deref())
-        .collect();
     let mut by_item: BTreeMap<String, Vec<MetaRecord>> = BTreeMap::new();
-    for rec in active {
-        if is_internal_meta_record(rec) || superseded.contains(rec.id.as_str()) {
-            continue;
-        }
+    for rec in live_meta_records(active) {
         if record_source_key(rec) != Some("claims") {
             continue;
         }
@@ -143,20 +142,19 @@ fn value_as_string(val: &Value) -> Option<String> {
 }
 
 fn build_claim_item(
-    index: usize,
-    item: &Value,
+    (index, item): (usize, &Value),
+    current_hashes: &[String],
     records_by_item: &BTreeMap<String, Vec<MetaRecord>>,
     duplicate_ids: &BTreeSet<String>,
 ) -> ClaimItem {
     let item_id = extract_item_id(item);
     let obj = item.as_object();
     let claim_type = obj.and_then(|o| o.get("type")).and_then(value_as_string);
-    let current_hash = compute_item_value_hash("claims", item).ok();
 
     let mut state = match item_id.as_deref() {
         Some(k) if !duplicate_ids.contains(k) => records_by_item
             .get(k)
-            .map(|recs| resolve_claim_meta_state(recs, current_hash.as_deref()))
+            .map(|recs| resolve_claim_meta_state(recs, current_hashes))
             .unwrap_or_default(),
         _ => ClaimVerificationState::default(),
     };
@@ -198,15 +196,15 @@ fn build_claim_item(
 /// `stale: false` when followed by a non-outcome or unhashed record (e.g. `read` or `Comment`).
 fn resolve_claim_meta_state(
     recs: &[MetaRecord],
-    current_hash: Option<&str>,
+    current_hashes: &[String],
 ) -> ClaimVerificationState {
     let mut fresh_recs = Vec::new();
     let mut stale_recs = Vec::new();
     for rec in recs {
         let is_stale = rec
             .value_hash
-            .as_deref()
-            .is_some_and(|vh| current_hash != Some(vh));
+            .as_ref()
+            .is_some_and(|vh| !current_hashes.contains(vh));
         if is_stale {
             stale_recs.push(rec);
         } else {

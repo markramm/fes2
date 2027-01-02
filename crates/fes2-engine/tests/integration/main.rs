@@ -95,6 +95,8 @@ mod move_link_targets;
 mod move_rewrites_links;
 #[path = "../moved_records_are_not_checks.rs"]
 mod moved_records_are_not_checks;
+#[path = "../moved_values_beside_a_timestamp.rs"]
+mod moved_values_beside_a_timestamp;
 #[path = "../nested_ref_lint_and_graph.rs"]
 mod nested_ref_lint_and_graph;
 #[path = "../numeric_entry_ids.rs"]
