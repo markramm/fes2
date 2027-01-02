@@ -38,7 +38,7 @@ pub(super) fn find_superseded_verification_id(
     let records = handle.read_active_meta_records(eid)?;
     let policy = &handle.schema().epistemic;
     let items = ItemAnchors::new(parsed);
-    if let Some(item) = items.of(new) {
+    if items.of(new).is_some() {
         let active =
             active_verification_indices_with_kbs(&records, &items, policy, Some(known_kbs));
         let checks: Vec<&MetaRecord> = active
@@ -46,7 +46,7 @@ pub(super) fn find_superseded_verification_id(
             .map(|idx| &records[idx])
             .filter(|r| !is_migrated_meta_record(r))
             .collect();
-        return Ok(find_check_of_item(&checks, &items, new, &item).map(|r| r.id.clone()));
+        return Ok(find_check_of_item(&checks, &items, new).map(|r| r.id.clone()));
     }
     let inlined = records_retired_by_inline(&records);
     let anchor = verification_anchor(new, &items);
@@ -97,49 +97,32 @@ fn require_verification(handle: &KbHandle, eid: &EntryId, id: &str) -> Result<St
     Ok(id.to_owned())
 }
 
-/// Finds the check in force that `new`, a check of `item`, replaces.
+/// Finds the check in force that `new`, a check of one list item, replaces.
 ///
-/// When items share a key and were edited, no hash says which of them an old check was about. It is
-/// then taken to be about `item` if its `source_index` says so, or if every other item it could be
-/// about has a check of its own. Otherwise it stays, because a stale check must not be hidden.
+/// When items share a key and were edited, no hash says which of them an old check was about. It
+/// stays until every item it could be about has a check of what it says now, because a stale check
+/// must not be hidden. A position does not decide: the list may have been reordered since.
 fn find_check_of_item<'r>(
     checks: &[&'r MetaRecord],
     items: &ItemAnchors<'_>,
     new: &MetaRecord,
-    item: &ItemAnchor,
 ) -> Option<&'r MetaRecord> {
     let anchor = verification_anchor(new, items);
     let same = |r: &MetaRecord| verification_anchor(r, items) == anchor;
     if let Some(found) = checks.iter().rev().find(|r| same(r)) {
         return Some(found);
     }
-    let &ItemAnchor::At(at) = item else {
-        return None;
-    };
-    let mut checked = BTreeSet::new();
-    let mut unsure = Vec::new();
-    for rec in checks.iter().rev().filter(|r| r.target == new.target) {
-        match items.of(rec) {
-            Some(ItemAnchor::At(idx)) => {
-                checked.insert(idx);
+    let now = items.unchanged(new);
+    let of_list = || checks.iter().rev().filter(|r| r.target == new.target);
+    let mut checked: BTreeSet<usize> = of_list().flat_map(|r| items.unchanged(r)).collect();
+    checked.extend(&now);
+    of_list()
+        .find(|r| match items.of(r) {
+            Some(ItemAnchor::OneOf(with_key, _)) => {
+                with_key.iter().any(|i| now.contains(i))
+                    && with_key.iter().all(|i| checked.contains(i))
             }
-            Some(ItemAnchor::OneOf(with_key, _))
-                if with_key.contains(&at)
-                    && normalize_anchor_quote(rec.quote.as_deref()) == anchor.quote =>
-            {
-                unsure.push((*rec, with_key));
-            }
-            Some(ItemAnchor::OneOf(..) | ItemAnchor::Gone(..)) | None => {}
-        }
-    }
-    let index_is_at = |rec: &MetaRecord| {
-        let index = rec.data.get("source_index");
-        index.and_then(serde_json::Value::as_u64) == u64::try_from(at).ok()
-    };
-    let only_at = |with_key: &[usize]| with_key.iter().all(|i| *i == at || checked.contains(i));
-    unsure
-        .iter()
-        .find(|(rec, _)| index_is_at(rec))
-        .or_else(|| unsure.iter().find(|(_, with_key)| only_at(with_key)))
-        .map(|(rec, _)| *rec)
+            Some(ItemAnchor::At(_) | ItemAnchor::Gone(..)) | None => false,
+        })
+        .copied()
 }

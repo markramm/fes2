@@ -205,24 +205,81 @@ fn checks_of_sources_that_share_a_url_are_kept_apart() {
     }
 }
 
-/// When both were edited, `source_index` says which one each check was about.
+/// When both were edited, nothing says which old check was about which source. Both stay stale until
+/// both sources are checked again.
 #[test]
 fn both_sources_that_share_a_url_can_be_edited_and_checked_again() {
     for order in [[0, 1], [1, 0]] {
         let kb = Kb::new(&["sources[].verified"], TWO);
-        let first = [check_twin(&kb, 0), check_twin(&kb, 1)];
+        check_twin(&kb, 0);
+        check_twin(&kb, 1);
         kb.edit("title: A", "title: C");
         kb.edit("title: B", "title: D");
-        assert_listed(&kb, &["stale", "stale"]);
-        for index in order {
-            check_twin(&kb, index);
-            assert_eq!(
-                supersedes(&kb).last().unwrap().as_ref(),
-                Some(&first[index])
-            );
-        }
+        check_twin(&kb, order[0]);
+        assert_listed(&kb, &["stale", "stale", "fresh"]);
+        check_twin(&kb, order[1]);
         assert_listed(&kb, &["superseded", "superseded", "fresh", "fresh"]);
     }
+}
+
+fn twins(titles: &[&str]) -> String {
+    let item = |t: &&str| format!("  - title: {t}\n    url: {URL}\n");
+    format!("sources:\n{}", titles.iter().map(item).collect::<String>())
+}
+
+/// The position in an old record may be that of another source by now.
+#[test]
+fn a_check_does_not_retire_a_stale_one_after_the_sources_were_reordered() {
+    for (titles, a, others) in [
+        (vec!["D", "A"], 1, vec![0]),
+        (vec!["N", "A", "D"], 1, vec![0, 2]),
+    ] {
+        let kb = Kb::new(&["sources[].verified"], TWO);
+        check_twin(&kb, 1);
+        kb.write(&twins(&titles));
+        check_twin(&kb, a);
+        assert_eq!(supersedes(&kb), [None, None]);
+        assert_listed(&kb, &["stale", "fresh"]);
+        for index in others {
+            check_twin(&kb, index);
+        }
+        let (got, epistemic) = listed(&kb);
+        assert_eq!(got[0], "superseded");
+        assert_eq!(epistemic.state, EpistemicState::Verified);
+    }
+}
+
+/// The source that was checked has another URL now, so its check is not one of the source beside it.
+#[test]
+fn a_source_that_shared_a_url_keeps_its_stale_check_when_its_url_changes() {
+    let moved = "sources:\n  - title: A\n    url: https://example.org/a\n  - title: B\n    url: https://example.org/b\n";
+    for order in [vec![0, 1], vec![1, 0], vec![1]] {
+        let kb = Kb::new(&["sources[].verified"], TWO);
+        let mut want = Vec::new();
+        for index in order {
+            check_twin(&kb, index);
+            want.push(["fresh", "stale"][index]);
+        }
+        kb.write(moved);
+        assert_listed(&kb, &want);
+        check_source(&kb, A);
+        for status in want.iter_mut().filter(|s| **s == "fresh") {
+            *status = "superseded";
+        }
+        want.push("fresh");
+        assert_listed(&kb, &want);
+    }
+}
+
+/// An `id:` names one item wherever it is, so a position in the record does not matter.
+#[test]
+fn a_check_by_id_supersedes_the_first_after_a_move_and_an_edit() {
+    let kb = Kb::new(&["sources[].verified"], WITH_ID);
+    let data = json!({"source_key": "sources", "item_id": "s1", "source_index": 0});
+    append(&kb, "sources", URL, data);
+    kb.write("sources:\n  - title: N\n    url: https://example.org/n\n  - id: s1\n    title: C\n    url: https://example.org/a\n");
+    check_source(&kb, "s1");
+    assert_listed(&kb, &["superseded", "fresh"]);
 }
 
 /// The first check of a source must not hide that the one beside it changed after its check.

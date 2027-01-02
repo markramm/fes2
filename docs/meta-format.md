@@ -237,9 +237,9 @@ Every new meta record carrying a `value_hash` writes `sha256:<64-hex>` regardles
 A newer passed verification replaces an older one of the same anchor, also without `supersedes`. Every item of a list has the same `target` (`field:sources`), so for a record about one item the anchor includes that item. A check of one item **MUST NOT** retire a check of another, or a check of the whole list.
 
 - The item is found as in §5.2, step 4: by its key, then by `value_hash`. A `sources` record is about one item only when its `data` has `item_id`, `source_key` or `source_index`; otherwise its `source_ref` is evidence for a check of the whole list.
-- If only one item has the key, records with that key are about one item, whatever their hash. A check made after an edit therefore replaces the one made before it.
-- If several items share the key and none has the recorded hash, readers keep the record in force, and it is stale. When `fes` records a new check of one of them, it writes `supersedes` for such an old check if its `source_index` is the position of the item now checked, or if each other item with the key has a check of its own.
-- If no item has the key any more, as after an edit of the URL of a source without an `id:`, the record stays in force and is stale. Name it in `supersedes` to retire it.
+- If only one item has the key, a record with that key is about that item, whatever its hash. A check made after an edit therefore replaces the one made before it.
+- If several items share the key and none has the recorded hash, it is not certain which one the record is about. The record stays in force, and is stale, until each of those items has a check in force that matches what the item says now. `source_index` never decides between them, because the list may have been reordered.
+- If no item has the key any more, as after an edit of the URL of a source without an `id:`, the record stays in force and is stale. The same holds when the record names the source by its URL and gives a `source_index` where no source with that URL is now: another source may have had the URL too. Name such a record in `supersedes` to retire it.
 
 #### A moved record is not a check
 
