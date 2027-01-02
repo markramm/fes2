@@ -10,7 +10,8 @@ use crate::meta::inline_ledger::{
 };
 use crate::migrate::merge::{data_in_shared_shape, is_same_move, live_ids, slots, Slot};
 use fes2_model::{
-    is_inlined_marker, live_meta_records, parse_meta_jsonl_bytes_tolerant, FesError, MetaRecord,
+    closed_split_keys_for_field, is_inlined_marker, live_meta_records,
+    parse_meta_jsonl_bytes_tolerant, FesError, MetaRecord,
 };
 use fes2_patch::encode_meta_jsonl_line;
 use serde_json::Value;
@@ -297,12 +298,18 @@ fn gives_the_same(held: &MetaRecord, rec: &MetaRecord) -> bool {
         && data_in_shared_shape(held) == data_in_shared_shape(rec)
 }
 
-/// The places whose value depends on the order of the records that give it.
+/// The places whose value depends on the order of the records that give it. A list item also has a
+/// place by its hash, because two records can name one source by its `id:` and by its URL.
 fn slot_keys(rec: &MetaRecord) -> Vec<Slot> {
-    let keys = slots(rec);
+    let mut keys = slots(rec);
+    let source = source_key(rec);
     if keys.is_empty() {
-        let place = source_key(rec).unwrap_or(&rec.id);
-        return vec![(place.to_owned(), None, None)];
+        keys.push((source.unwrap_or(&rec.id).to_owned(), None, None));
+    }
+    if let (Some(field), Some(hash)) = (source, &rec.value_hash) {
+        if !closed_split_keys_for_field(field).is_empty() {
+            keys.push((field.to_owned(), Some(hash.clone()), None));
+        }
     }
     keys
 }
