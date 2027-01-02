@@ -6,8 +6,8 @@ summary: "After init, create and commit, kb.yaml is still untracked and nothing 
 effort: S
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 26
+status: accepted
 touches:
   - fes2-engine
   - fes2-surfaces
@@ -40,6 +40,10 @@ fes -C ../rep-clone queue ready                  # ready: 0, exit 0
 fes -C ../rep-clone lint                         # errors=0, exit 0
 fes -C ../rep-clone create -t ticket --title "New one" -f status=nonsense   # exit 0, writes new-one.md at the root
 ```
+
+## Decision
+
+Mark, 2027-01-02: `fes commit` warns and names the command that adds `kb.yaml`. `fes init` stays as it is.
 
 ## Acceptance Criteria
 

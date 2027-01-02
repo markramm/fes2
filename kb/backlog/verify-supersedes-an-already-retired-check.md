@@ -4,8 +4,8 @@ title: "`fes meta verify` can supersede a check that is already retired"
 type: backlog_item
 kind: bug
 priority: low
-rank: 0
-status: proposed
+rank: 19
+status: accepted
 ---
 
 # `fes meta verify` can supersede a check that is already retired

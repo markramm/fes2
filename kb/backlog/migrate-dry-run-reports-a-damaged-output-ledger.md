@@ -4,8 +4,8 @@ title: A migrate dry run must report the damaged ledger that stops the real run
 type: backlog_item
 kind: bug
 priority: low
-rank: 0
-status: proposed
+rank: 14
+status: accepted
 ---
 
 # A migrate dry run must report the damaged ledger that stops the real run

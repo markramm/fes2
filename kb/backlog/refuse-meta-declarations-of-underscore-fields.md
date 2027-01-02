@@ -6,8 +6,8 @@ summary: "`fes migrate` moves `_prov.a` out of the file, but every reader skips 
 effort: S
 kind: bug
 priority: low
-rank: 0
-status: proposed
+rank: 8
+status: accepted
 touches:
   - fes2-model
 tags:

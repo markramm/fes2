@@ -4,8 +4,8 @@ title: Inlining into a used output directory must not return a value replaced by
 type: backlog_item
 kind: bug
 priority: low
-rank: 0
-status: proposed
+rank: 11
+status: accepted
 ---
 
 # Inlining into a used output directory must not return a value replaced by hand

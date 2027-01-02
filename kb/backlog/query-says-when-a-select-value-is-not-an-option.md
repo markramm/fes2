@@ -6,8 +6,8 @@ summary: "A query for status=opne returns total=0 with exit 0, the same as a tru
 effort: S
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 25
+status: accepted
 touches:
   - fes2-engine
   - fes2-index
@@ -34,6 +34,10 @@ fes query --where status=in-progress             # the option is in_progress: to
 fes query --where 'status IN opne,open'          # total=1, no word about opne
 fes query --where statuss=open                   # INVALID_ARGUMENT, did you mean 'status'?
 ```
+
+## Decision
+
+Mark, 2027-01-02: Warn and list the options. Do not refuse the query.
 
 ## Acceptance Criteria
 

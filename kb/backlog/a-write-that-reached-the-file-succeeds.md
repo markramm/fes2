@@ -6,8 +6,8 @@ summary: "On a damaged index, a patch or a durable claim can write the file and 
 effort: S
 kind: bug
 priority: medium
-rank: 0
-status: proposed
+rank: 6
+status: accepted
 ---
 # A write that reached the file is not reported as failed
 

@@ -6,8 +6,8 @@ summary: Moving old lines to the end of the live ledger can supersede a newer ve
 effort: S
 kind: bug
 priority: low
-rank: 0
-status: proposed
+rank: 21
+status: accepted
 ---
 
 # The orphan_meta hint keeps the newer verification in force
