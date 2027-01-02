@@ -7,7 +7,7 @@ effort: S
 kind: bug
 priority: medium
 rank: 4
-status: review
+status: done
 touches:
   - fes2-engine
   - fes2-surfaces
