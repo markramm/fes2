@@ -7,7 +7,7 @@ effort: M
 kind: bug
 priority: high
 rank: 0
-status: review
+status: done
 touches:
   - fes2-model
   - fes2-engine

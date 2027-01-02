@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: medium
 rank: 6
-status: review
+status: done
 ---
 
 # Lint, meta list and the epistemic state must honour inlined markers
@@ -24,5 +24,5 @@ Skip marked records in `active_verification_indices_with_kbs` (`crates/fes2-inde
 
 ## Acceptance Criteria
 
-- [ ] The case above gives no stale anchor in `fes meta list`, the epistemic state and `fes lint`.
-- [ ] A record written after the marker is still checked.
+- [x] The case above gives no stale anchor in `fes meta list`, the epistemic state and `fes lint`.
+- [x] A record written after the marker is still checked.

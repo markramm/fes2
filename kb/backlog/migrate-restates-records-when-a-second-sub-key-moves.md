@@ -5,7 +5,7 @@ type: backlog_item
 kind: bug
 priority: medium
 rank: 3
-status: review
+status: done
 ---
 
 # Moving a second mapping sub-key must not strand the first
@@ -26,5 +26,5 @@ ADR-0055 3.2 rule 4: restate every record that still gives the mapping's values 
 
 ## Acceptance Criteria
 
-- [ ] After the steps above, both values are returned and `fes meta inline` restores both.
-- [ ] The old records read as `history`, not `stale`.
+- [x] After the steps above, both values are returned and `fes meta inline` restores both.
+- [x] The old records read as `history`, not `stale`.
