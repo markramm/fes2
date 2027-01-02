@@ -7,8 +7,8 @@
 use crate::meta::file_fields::{Fields, FileFields};
 use crate::meta::next_meta_record_id;
 use fes2_model::{
-    closed_split_keys_for_field, extract_record_item_key, get_nested_key, live_meta_records,
-    FesError, MappingRecord, MetaAttachment, MetaFieldDecl, MetaKind, MetaRecord,
+    closed_split_keys_for_field, find_record_item, get_nested_key, live_meta_records, FesError,
+    ItemKeys, MappingRecord, MetaAttachment, MetaFieldDecl, MetaKind, MetaRecord, RecordItem,
 };
 use fes2_patch::encode_meta_jsonl_line;
 use serde_json::Value;
@@ -56,7 +56,7 @@ pub(crate) fn settle_values_back(
         .map(|a| a.field.as_str())
         .collect();
     for field in lists {
-        out.extend(restate_item_rests(field, (base, after), &retired, &live));
+        out.extend(restate_item_rests(field, (base, after), &back, &live));
     }
     let mappings: BTreeSet<&str> = back
         .values()
@@ -206,26 +206,26 @@ fn restated(rec: &MetaRecord, value_hash: String, gone: &BTreeSet<&str>) -> Meta
     new
 }
 
-/// Restates the split sub-keys that the items of the list `field` do not hold, for each record that
-/// is `retired`.
+/// Restates the split sub-keys that the items of the list `field` do not hold, for each record in
+/// `back` that gave one of these items a value.
 fn restate_item_rests(
     field: &str,
     (before, after): (&FileFields, &FileFields),
-    retired: &[&str],
+    back: &BTreeMap<&str, &MetaAttachment>,
     live: &[&MetaRecord],
 ) -> Vec<MetaRecord> {
     let (old, new) = (before.item_hashes(field), after.item_hashes(field));
     let mut out = Vec::new();
     for (pos, rec) in live.iter().enumerate() {
-        if source_key(rec) != Some(field) || !retired.contains(&rec.id.as_str()) {
-            continue;
-        }
-        let Some(idx) = old.iter().position(|hashes| holds_one_of(rec, hashes)) else {
+        let at = back.get(rec.id.as_str()).filter(|at| at.field == field);
+        let Some(idx) = at.and_then(|at| at.item_index) else {
             continue;
         };
-        let (Some(item), Some(new_hashes)) =
-            (after.get(field).and_then(|v| v.get(idx)), new.get(idx))
-        else {
+        let (Some(item), Some(old_hashes), Some(new_hashes)) = (
+            after.get(field).and_then(|v| v.get(idx)),
+            old.get(idx),
+            new.get(idx),
+        ) else {
             continue;
         };
         let hash = if holds_one_of(rec, new_hashes) {
@@ -233,13 +233,13 @@ fn restate_item_rests(
         } else {
             new_hashes.first()
         };
-        let item_key = extract_record_item_key(field, rec);
+        let keys = [ItemKeys::of(field, item)];
         // A restatement goes to the end of the ledger, so it must not outrank a later record.
         let given_later = |sub: &str| {
             live[pos + 1..].iter().any(|r| {
                 source_key(r) == Some(field)
-                    && holds_one_of(r, &old[idx])
-                    && extract_record_item_key(field, r) == item_key
+                    && find_record_item(field, r, &keys, |_| holds_one_of(r, old_hashes))
+                        == RecordItem::Found(0)
                     && r.data.get(sub).is_some_and(|v| !v.is_null())
             })
         };

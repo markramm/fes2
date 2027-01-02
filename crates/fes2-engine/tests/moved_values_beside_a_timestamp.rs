@@ -483,3 +483,87 @@ fn claims_still_shows_a_check_whose_outcome_inline_wrote_back() {
     kb.edit("assertion: x", "assertion: y");
     assert!(claims(&kb)[0].verification.stale);
 }
+
+/// Two sources cite one page, each with its own time. A record of one is not a record of the other,
+/// whichever of the two hashes it holds and whether or not the sources have an `id:`.
+#[test]
+fn inline_restores_each_of_two_sources_that_share_a_url() {
+    let source = |id: &str, title: &str, at: &str, moved: &str| {
+        format!("  - title: {title}\n    url: https://example.org/a\n    at: {at}\n{id}{moved}")
+    };
+    let list = |ids: [&str; 2], times: [&str; 2], moved: [&str; 2]| {
+        let first = source(ids[0], "A", times[0], moved[0]);
+        let titles = if times[0] == times[1] { "B" } else { "A" };
+        format!(
+            "sources:\n{first}{}",
+            source(ids[1], titles, times[1], moved[1])
+        )
+    };
+    let declared = ["sources[].verified_by", "sources[].archive_url"];
+    let values = [
+        "    verified_by: ed\n    archive_url: web\n",
+        "    verified_by: flo\n    archive_url: mail\n",
+    ];
+    let no_ids = ["", ""];
+    let ids = ["    id: s1\n", "    id: s2\n"];
+    // The sources differ in title, or only in the time.
+    for (ids, times) in [
+        (no_ids, [AT, AT]),
+        (no_ids, [AT, LATER]),
+        (ids, [AT, AT]),
+        (ids, [AT, LATER]),
+    ] {
+        let bare = list(ids, times, ["", ""]);
+        let want = frontmatter(&format!("---\n{}---\n", list(ids, times, values)));
+        let utc = parse_yaml_to_jcs_json(&bare).unwrap()["sources"].clone();
+        let written = want["sources"].clone();
+        for hashed in [[&utc, &utc], [&utc, &written], [&written, &utc]] {
+            for order in [[0, 1], [1, 0]] {
+                let kb = Kb::new(&declared, &bare);
+                kb.write_ledger(&order.map(|i| {
+                    let hash = compute_item_value_hash("sources", &hashed[i][i]).unwrap();
+                    let (by, archive) = [("ed", "web"), ("flo", "mail")][i];
+                    let data = json!({
+                        "source_key": "sources", "source_index": i, "verified_by": by, "archive_url": archive
+                    });
+                    let mut rec = record(&format!("r-{i}"), "sources", hash, data);
+                    rec["source_ref"] = json!("https://example.org/a");
+                    rec
+                }));
+                for (i, by) in ["ed", "flo"].into_iter().enumerate() {
+                    let path = format!("/sources/{i}/verified_by");
+                    assert_reads_agree(&kb, &path, Some(by), "");
+                }
+
+                // What is not written back yet is restated for the same source.
+                kb.declare(&declared[..1]);
+                let out = kb.inline();
+                assert!(out.stale_records.is_empty(), "{out:?}");
+                assert!(!kb.file().contains("archive_url: "), "{}", kb.file());
+                kb.declare(&declared);
+                kb.assert_nothing_stale();
+                kb.inline();
+                assert_eq!(frontmatter(&kb.file())["sources"], want["sources"]);
+                kb.assert_nothing_stale();
+                let after = (kb.file(), kb.ledger());
+                kb.inline();
+                assert_eq!((kb.file(), kb.ledger()), after, "a second inline");
+            }
+        }
+    }
+
+    // `fes migrate` moves them only when each has an `id:`.
+    let kb = Kb::new(&declared, &list(ids, [AT, AT], values));
+    let before = frontmatter(&kb.file());
+    kb.migrate();
+    assert!(!kb.file().contains("verified_by"), "{}", kb.file());
+    kb.edit("title: A", "title: C");
+    let out = kb.inline();
+    assert_eq!(out.stale_records.len(), 1, "{out:?}");
+    let got = frontmatter(&kb.file());
+    assert_eq!(got["sources"][0].get("verified_by"), None);
+    assert_eq!(got["sources"][1], before["sources"][1]);
+    kb.edit("title: C", "title: A");
+    kb.inline();
+    assert_eq!(frontmatter(&kb.file()), before);
+}

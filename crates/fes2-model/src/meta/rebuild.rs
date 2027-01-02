@@ -4,6 +4,7 @@
 
 use crate::meta::decl::MetaFieldDecl;
 use crate::meta::hashed::{field_value_hashes, item_value_hashes, HashedValue};
+use crate::meta::items::{find_record_item, ItemKeys, RecordItem};
 use crate::meta::kb_meta::live_meta_records;
 pub use crate::meta::ledger::{
     active_records_after_delete, is_delete_boundary_record, parse_meta_jsonl_bytes_tolerant,
@@ -346,75 +347,69 @@ fn rebuild_list_split_field(
         return;
     };
 
-    let mut key_positions: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    let item_hashes = item_value_hashes(field, items, from_text.as_ref());
-    for (idx, item) in items.iter().enumerate() {
-        if let Some(k) = extract_list_item_key(field, item) {
-            key_positions.entry(k).or_default().push(idx);
-        }
-    }
+    let keys: Vec<ItemKeys> = items.iter().map(|it| ItemKeys::of(field, it)).collect();
+    let hashes = item_value_hashes(field, items, from_text.as_ref());
 
     let mut rebuilt_items = items.clone();
     for rec in matching_recs {
-        let Some(item_key) = extract_record_item_key(field, rec) else {
-            out.orphaned_records.push(MetaRebuildDiagnostic {
-                record_id: rec.id.clone(),
-                field: field.to_owned(),
-                item_key: None,
-                reason: format!("record for '{field}' has no item key (source_ref/item_id)"),
-            });
-            continue;
+        let has_hash = |i: usize| {
+            rec.value_hash
+                .as_ref()
+                .is_some_and(|h| hashes[i].contains(h))
         };
-        let Some(positions) = key_positions.get(&item_key) else {
-            out.orphaned_records.push(MetaRebuildDiagnostic {
-                record_id: rec.id.clone(),
-                field: field.to_owned(),
-                item_key: Some(item_key),
-                reason: format!("item not found in current '{field}' list"),
-            });
-            continue;
+        let diagnostic = |reason: String| MetaRebuildDiagnostic {
+            record_id: rec.id.clone(),
+            field: field.to_owned(),
+            item_key: extract_record_item_key(field, rec),
+            reason,
         };
-        if positions.len() > 1 {
-            out.orphaned_records.push(MetaRebuildDiagnostic {
-                record_id: rec.id.clone(),
-                field: field.to_owned(),
-                item_key: Some(item_key),
-                reason: format!("ambiguous duplicate key in '{field}'; add explicit 'id:'"),
-            });
-            continue;
-        }
-        let idx = positions[0];
-        let current_hashes = &item_hashes[idx];
-        match rec.value_hash.as_ref() {
-            Some(recorded) if current_hashes.contains(recorded) => {
-                let file_obj = items[idx].as_object();
-                if let Some(obj) = rebuilt_items[idx].as_object_mut() {
-                    for subkey in subkeys {
-                        // The file wins whenever the key is present in the file item,
-                        // including an explicit `null` (`verified: ~`). See ADR-0055.
-                        if file_obj.is_some_and(|fo| fo.contains_key(subkey)) {
-                            continue;
-                        }
-                        if let Some(val) = rec.data.get(subkey) {
-                            if !val.is_null() {
-                                out.attach(rec, field, Some(idx), std::slice::from_ref(subkey));
-                                obj.insert(subkey.clone(), val.clone());
-                            }
-                        }
-                    }
-                }
+        let idx = match find_record_item(field, rec, &keys, has_hash) {
+            RecordItem::Found(idx) => idx,
+            RecordItem::NoKey => {
+                out.orphaned_records.push(diagnostic(format!(
+                    "record for '{field}' has no item key (source_ref/item_id)"
+                )));
+                continue;
             }
-            recorded => {
-                out.stale_records.push(MetaRebuildDiagnostic {
-                    record_id: rec.id.clone(),
-                    field: field.to_owned(),
-                    item_key: Some(item_key),
-                    reason: format!(
-                        "value_hash mismatch (recorded {}, current {})",
-                        recorded.map_or("none", String::as_str),
-                        current_hashes.first().map_or("unhashable", String::as_str)
-                    ),
-                });
+            RecordItem::Missing => {
+                out.orphaned_records.push(diagnostic(format!(
+                    "item not found in current '{field}' list"
+                )));
+                continue;
+            }
+            RecordItem::Duplicates(_) => {
+                out.orphaned_records.push(diagnostic(format!(
+                    "ambiguous duplicate key in '{field}': the items are equal; add explicit 'id:'"
+                )));
+                continue;
+            }
+            RecordItem::Changed(with_key) => {
+                let current: Vec<&str> = with_key
+                    .iter()
+                    .map(|&i| hashes[i].first().map_or("unhashable", String::as_str))
+                    .collect();
+                out.stale_records.push(diagnostic(format!(
+                    "value_hash mismatch (recorded {}, current {})",
+                    rec.value_hash.as_deref().unwrap_or("none"),
+                    current.join(" or ")
+                )));
+                continue;
+            }
+        };
+        let (Some(file_item), Some(obj)) =
+            (items[idx].as_object(), rebuilt_items[idx].as_object_mut())
+        else {
+            continue;
+        };
+        for subkey in subkeys {
+            // The file wins whenever the key is present in the file item,
+            // including an explicit `null` (`verified: ~`). See ADR-0055.
+            if file_item.contains_key(subkey) {
+                continue;
+            }
+            if let Some(val) = rec.data.get(subkey).filter(|v| !v.is_null()) {
+                out.attach(rec, field, Some(idx), std::slice::from_ref(subkey));
+                obj.insert(subkey.clone(), val.clone());
             }
         }
     }

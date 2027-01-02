@@ -345,19 +345,20 @@ fn resolve_anchor_value_hash(
     data: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<Option<String>, FesError> {
     let hash = || compute_target_hash_with_data(parsed, parsed_target, quote, data);
+    let is_part = *parsed_target != MetaAnchorTarget::Entry;
+    let of_part = || is_part.then(hash).transpose();
     match kind {
         MetaKind::Verification => hash().map(Some),
-        MetaKind::Challenge => (*parsed_target != MetaAnchorTarget::Entry)
-            .then(hash)
-            .transpose(),
+        MetaKind::Challenge => of_part(),
         MetaKind::Sweep
         | MetaKind::WorkLog
         | MetaKind::PassLog
         | MetaKind::Review
         | MetaKind::Absorption
-        | MetaKind::Comment => Ok((*parsed_target != MetaAnchorTarget::Entry)
-            .then(|| hash().ok())
-            .flatten()),
+        | MetaKind::Comment => match of_part() {
+            Err(err) if err.code != ErrorCode::MetaItemUnmatched => Ok(None),
+            done => done,
+        },
     }
 }
 

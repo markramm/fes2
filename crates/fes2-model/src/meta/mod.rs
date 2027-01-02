@@ -3,6 +3,7 @@
 pub mod decl;
 pub(crate) mod decl_tolerant;
 pub mod hashed;
+pub mod items;
 pub mod kb_meta;
 pub mod ledger;
 pub mod mapping;

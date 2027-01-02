@@ -148,7 +148,7 @@ pub(crate) fn compute_schema_hash(schema_raw: &str, known_kbs: &[String]) -> Str
         .take(16)
         .collect();
     // Raise a number when its rule changes, so that indexes built under the old one are rebuilt.
-    format!("v6-fts3-meta4-links3-nested1-dc1-paths2:{schema_digest}:{short_kbs}")
+    format!("v6-fts3-meta5-links3-nested1-dc1-paths2:{schema_digest}:{short_kbs}")
 }
 
 /// Recursively indexes `ref` and `ref_list` edges declared on `fspec` (top-level or nested inside

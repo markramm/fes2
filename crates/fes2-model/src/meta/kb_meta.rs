@@ -19,12 +19,10 @@ use crate::jcs::{
 };
 use crate::meta::decl::MetaFieldDecl;
 use crate::meta::hashed::{field_value_hashes, item_value_hashes, HashedValue};
+use crate::meta::items::{find_record_item, ItemKeys, RecordItem};
 use crate::meta::ledger::active_records_after_delete;
 use crate::meta::mapping::MappingRecord;
-use crate::meta::rebuild::{
-    extract_item_id, extract_source_ref, get_nested_key, insert_nested_key,
-    is_internal_meta_record, value_as_key_str,
-};
+use crate::meta::rebuild::{get_nested_key, insert_nested_key, is_internal_meta_record};
 use crate::meta::{MetaKind, MetaRecord};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -59,15 +57,15 @@ pub struct EntryText<'a> {
     pub hashed_value: HashedValue<'a>,
 }
 
-/// A list item's primary key, its explicit id, and the hashes a record of it may hold.
-type ItemKeyHashes = (Option<String>, Option<String>, Vec<String>);
+/// The keys of a field's list items and, at the same index, the hashes a record of each may hold.
+type ItemIndex = (Vec<ItemKeys>, Vec<Vec<String>>);
 
 struct RebuildAcc<'a> {
     frontmatter: &'a BTreeMap<String, Value>,
     body: &'a str,
     text: Option<EntryText<'a>>,
     spec: PartitionedSpecs,
-    item_index: BTreeMap<String, Vec<ItemKeyHashes>>,
+    item_index: BTreeMap<String, ItemIndex>,
     rebuilt_items: BTreeMap<String, Vec<Map<String, Value>>>,
     rebuilt_maps: BTreeMap<String, Value>,
     whole_rebuilt: BTreeMap<String, Value>,
@@ -164,44 +162,19 @@ fn push_unique(list: &mut Vec<String>, value: String) {
     }
 }
 
-fn adr0055_record_item_key(field: &str, rec: &MetaRecord) -> Option<(String, bool)> {
-    if field.eq_ignore_ascii_case("sources") {
-        if let Some(id_key) = rec.data.get("item_id").and_then(value_as_key_str) {
-            return Some((id_key, true));
-        }
-        return rec
-            .source_ref
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(|s| (s.to_owned(), false));
-    }
-    rec.data
-        .get("item_id")
-        .and_then(value_as_key_str)
-        .map(|k| (k, true))
-}
-
 fn index_file_list_items(
     field: &str,
     items: &[Value],
     text: Option<EntryText<'_>>,
-) -> (Vec<ItemKeyHashes>, Vec<Map<String, Value>>) {
+) -> (ItemIndex, Vec<Map<String, Value>>) {
     let from_text = text.and_then(|t| (t.hashed_value)(field));
-    let indexed = items
+    let index = items
         .iter()
+        .map(|item| ItemKeys::of(field, item))
         .zip(item_value_hashes(field, items, from_text.as_ref()))
-        .map(|(item, hashes)| {
-            let explicit_id = extract_item_id(item);
-            let primary_key = if field.eq_ignore_ascii_case("sources") {
-                extract_source_ref(item)
-            } else {
-                explicit_id.clone()
-            };
-            (primary_key, explicit_id, hashes)
-        })
-        .collect();
+        .unzip();
     let slots = vec![Map::new(); items.len()];
-    (indexed, slots)
+    (index, slots)
 }
 
 /// Rebuilds the `KbMetaView` from file frontmatter, body, ledger records,
@@ -332,43 +305,25 @@ fn process_list_split_record(acc: &mut RebuildAcc<'_>, sk: &str, rec: &MetaRecor
         acc.out.history.push(rec.id.clone());
         return;
     };
-    let Some((key, is_explicit_id)) = adr0055_record_item_key(sk, rec) else {
-        return;
+    let no_items = ItemIndex::default();
+    let (keys, hashes) = acc.item_index.get(sk).unwrap_or(&no_items);
+    let has_hash = |i: usize| hashes[i].iter().any(|h| h == recorded_hash);
+    let idx = match find_record_item(sk, rec, keys, has_hash) {
+        RecordItem::Found(idx) => idx,
+        RecordItem::NoKey => return,
+        RecordItem::Missing => {
+            acc.out.orphaned.push(rec.id.clone());
+            return;
+        }
+        RecordItem::Changed(_) => {
+            acc.out.stale.push(rec.id.clone());
+            return;
+        }
+        RecordItem::Duplicates(_) => {
+            acc.out.duplicates.push(rec.id.clone());
+            return;
+        }
     };
-    let Some(items) = acc.item_index.get(sk) else {
-        acc.out.orphaned.push(rec.id.clone());
-        return;
-    };
-    let with_key: Vec<usize> = items
-        .iter()
-        .enumerate()
-        .filter_map(|(i, (primary, explicit_id, _))| {
-            let matched = if is_explicit_id {
-                explicit_id.as_deref() == Some(key.as_str())
-            } else {
-                primary.as_deref() == Some(key.as_str())
-            };
-            matched.then_some(i)
-        })
-        .collect();
-    if with_key.is_empty() {
-        acc.out.orphaned.push(rec.id.clone());
-        return;
-    }
-    let hits: Vec<usize> = with_key
-        .into_iter()
-        .filter(|&i| items[i].2.iter().any(|h| h == recorded_hash))
-        .collect();
-    if hits.is_empty() {
-        acc.out.stale.push(rec.id.clone());
-        return;
-    }
-    if hits.len() > 1 {
-        acc.out.duplicates.push(rec.id.clone());
-        return;
-    }
-
-    let idx = hits[0];
     let file_item_obj = acc
         .frontmatter
         .get(sk)

@@ -83,6 +83,7 @@ pub use meta::decl::{
 };
 pub use meta::decl_tolerant::{parse_meta_field_list_tolerant, RefusedMetaDecl};
 pub use meta::hashed::{field_value_hashes, item_value_hashes, HashedValue};
+pub use meta::items::{find_record_item, may_be_about, same_record_item, ItemKeys, RecordItem};
 pub use meta::kb_meta::{
     is_inlined_marker, live_meta_records, rebuild_kb_meta, rebuild_kb_meta_with_text,
     records_retired_by_inline, EntryText, KbMetaView,
