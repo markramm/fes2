@@ -32,8 +32,15 @@ For the maintainer to decide:
 
 The second option, by the maintainer on 2026-12-31: refuse every write by bare id while a writable KB cannot be read, and name that KB. A write that names its KB (`--kb alpha` or `alpha:same`) still works. This matches the rule for writes without `--kb` from PR #76.
 
+Confirmed by the maintainer on 2027-01-02, with one exception. While another writable KB cannot be read, a worker that holds the active lease on an entry may still renew it (`queue heartbeat`) or release it (`queue release`) by bare id. Otherwise an unrelated KB going down would cost the worker its lease, and a second worker would get the same item. The exception is narrow:
+
+- Only the current holder. Another worker, an expired lease or `--force` is refused.
+- Only renew and release. Every other write by bare id is refused, also for the holder.
+- Only when the lease itself shows which KB's entry is meant. If the worker also holds a lease on the same id in another KB, or gives a path, the write is refused.
+
 ## Acceptance Criteria
 
 - Test: an id in both KBs, one unreadable: `patch`, `move` and `delete` without `--kb` are refused and change nothing; with `--kb alpha` or `alpha:same` they work.
+- Test: in the same state, the lease holder can run `queue heartbeat` and `queue release` by bare id. Another worker, other writes by the holder, and a holder with a lease on both copies are refused.
 - Reads by id are unchanged.
 - fmt, clippy (both feature sets), `cargo test --workspace` (both), check-code-health, pins and `fes lint` green.
