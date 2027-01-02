@@ -209,7 +209,7 @@ pub(crate) fn exec_patch_locked(
         clean_id,
         target_type,
         &scoped.principal().actor,
-        &before_parsed.fields,
+        &before_parsed,
         &coerced_ops,
     )?;
     let patched = apply_patch_ops(&current_raw, &reconciled.ops)?;

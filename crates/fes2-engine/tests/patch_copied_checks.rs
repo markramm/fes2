@@ -484,3 +484,54 @@ fn a_known_check_is_not_split_when_the_file_has_another_value() {
         assert_eq!(kb.file(), before);
     }
 }
+
+/// The record holds the hash of the time in UTC, and the list that the caller read has the time as
+/// written. An item the patch does not edit keeps its check, also when two sources share a URL.
+#[test]
+fn a_check_beside_a_timestamp_with_an_offset_is_in_force_for_an_unedited_item() {
+    let at = "2026-01-01T10:00:00+02:00";
+    let source = |id: &str, title: &str, by: &str| {
+        format!("  - id: {id}\n    title: {title}\n    url: {URL}\n    at: {at}\n    verified: true\n    verified_by: {by}\n")
+    };
+    let fields = format!(
+        "sources:\n{}{}",
+        source("s1", "A", "ann"),
+        source("s2", "B", "bob")
+    );
+    let start = || {
+        let kb = Kb::new(&["sources[].verified", "sources[].verified_by"], &fields);
+        kb.migrate();
+        assert!(!kb.file().contains("verified"), "{}", kb.file());
+        let read = kb.get().meta_fields.unwrap()["sources"].clone();
+        (kb, read)
+    };
+    let checks = |kb: &Kb| {
+        let list = kb.get().meta_fields.unwrap()["sources"].clone();
+        let list = list.as_array().unwrap().clone();
+        list.into_iter()
+            .map(|s| (s["title"].clone(), s.get("verified_by").cloned()))
+            .collect::<Vec<_>>()
+    };
+    let (ann, bob) = (Some(json!("ann")), Some(json!("bob")));
+
+    let (kb, mut list) = start();
+    let new = json!({"id": "s3", "title": "C", "url": URL});
+    list.as_array_mut().unwrap().insert(0, new);
+    set_sources(&kb, list).unwrap();
+    let want = [
+        (json!("C"), None),
+        (json!("A"), ann),
+        (json!("B"), bob.clone()),
+    ];
+    assert_eq!(checks(&kb), want);
+
+    // The check of an edited source is still left out, on a second patch from the same list too.
+    let (kb, list) = start();
+    for _ in 0..2 {
+        set_sources(&kb, with(&list, 0, "title", "changed")).unwrap();
+        assert_eq!(
+            checks(&kb),
+            [(json!("changed"), None), (json!("B"), bob.clone())]
+        );
+    }
+}

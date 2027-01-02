@@ -17,6 +17,8 @@ pub(crate) struct BeforePatch<'a> {
     pub field: &'a str,
     pub split_keys: &'a BTreeSet<String>,
     pub items: &'a [Value],
+    /// The hashes a record of each item may hold, the one over the parsed item last.
+    pub item_hashes: &'a [Vec<String>],
     pub records: &'a [MetaRecord],
 }
 
@@ -198,8 +200,9 @@ impl Classified<'_> {
 
 fn classify_records<'a>(before: &BeforePatch<'a>, new_items: &[Value]) -> Vec<Classified<'a>> {
     let field = before.field;
-    let find_old = item_finder(field, before.items);
-    let find_new = item_finder(field, new_items);
+    let find_old = item_finder(field, before.items, before.item_hashes.to_vec());
+    let new_hashes = new_items.iter().map(|it| hashes_of_new(before, it));
+    let find_new = item_finder(field, new_items, new_hashes.collect());
     let live: BTreeSet<&str> = live_meta_records(before.records)
         .into_iter()
         .map(|r| r.id.as_str())
@@ -241,18 +244,37 @@ fn key_at_position(field: &str, rec: &MetaRecord, items: &[Value]) -> Option<Str
         .flatten()
 }
 
+/// The hashes a record of `item` in the new list may hold. The caller gives a time as the parsed
+/// file has it, so an item the patch does not edit also keeps the hash over the file's text.
+fn hashes_of_new(before: &BeforePatch<'_>, item: &Value) -> Vec<String> {
+    let Ok(hash) = compute_item_value_hash(before.field, item) else {
+        return Vec::new();
+    };
+    let unchanged = |old: &&Vec<String>| old.last() == Some(&hash);
+    let mut hashes: Vec<String> = before
+        .item_hashes
+        .iter()
+        .filter(unchanged)
+        .flatten()
+        .cloned()
+        .collect();
+    hashes.push(hash);
+    hashes
+}
+
 /// Returns a function that finds the one item with a record's key and content.
 fn item_finder<'a>(
     field: &'a str,
     items: &[Value],
+    hashes: Vec<Vec<String>>,
 ) -> impl Fn(&MetaRecord) -> Option<usize> + use<'a> {
     let keys: Vec<ItemKeys> = items.iter().map(|it| ItemKeys::of(field, it)).collect();
-    let hashes: Vec<Option<String>> = items
-        .iter()
-        .map(|it| compute_item_value_hash(field, it).ok())
-        .collect();
     move |rec| {
-        let has_hash = |i: usize| rec.value_hash.is_some() && hashes[i] == rec.value_hash;
+        let has_hash = |i: usize| {
+            rec.value_hash
+                .as_ref()
+                .is_some_and(|h| hashes[i].contains(h))
+        };
         match find_record_item(field, rec, &keys, has_hash) {
             RecordItem::Found(i) => Some(i),
             RecordItem::NoKey
