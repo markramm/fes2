@@ -76,6 +76,9 @@ fn copied_checks<'a>(
     item: &Value,
 ) -> Vec<&'a String> {
     let mut copied = Vec::new();
+    if is_check_before_quotes(before, records, idx, item) {
+        return copied;
+    }
     for sk in before.split_keys {
         let Some(value) = item.get(sk.as_str()).filter(|v| !v.is_null()) else {
             continue;
@@ -85,10 +88,6 @@ fn copied_checks<'a>(
         }
         let in_file = file_check(before, item, sk);
         if in_file.is_some_and(|v| same_value(v, value)) {
-            continue;
-        }
-        if value_before_quotes(before, records, idx, item, sk).is_some_and(|v| same_value(v, value))
-        {
             continue;
         }
         if !an_earlier_check_gave(before, records, item, sk, value) {
@@ -165,34 +164,47 @@ fn current_value<'a>(records: &[Classified<'a>], idx: usize, subkey: &str) -> Op
         .find_map(|r| r.rec.data.get(subkey).filter(|v| !v.is_null()))
 }
 
-/// The value for `subkey` from before a patch put the times of `item` in quotes. After that no
-/// reader gives it, but the content it is about is still there, so it is not a check of something
-/// else. `None` when the patch edits the item, or when readers take a record as
-/// about it: two checks must not be mixed.
-fn value_before_quotes<'a>(
-    before: &BeforePatch<'a>,
-    records: &[Classified<'a>],
+/// `true` when `item` has exactly the check it had before a patch put its times in quotes. After
+/// that no reader gives the check, but the content it is about is still there.
+///
+/// This holds for the whole check or not at all, so that no part of it is written alone. It does
+/// not hold when the patch edits the item, when the file has another value or a null for one of
+/// the keys, or when readers take a record as about the item.
+fn is_check_before_quotes(
+    before: &BeforePatch<'_>,
+    records: &[Classified<'_>],
     idx: usize,
     item: &Value,
-    subkey: &str,
-) -> Option<&'a Value> {
-    same_items_in_file(before, item).next()?;
-    let is_about_item = |r: &Classified<'_>| r.in_force && r.new_item == Some(idx);
-    if records.iter().any(is_about_item) {
-        return None;
-    }
+) -> bool {
     let field = before.field;
+    let about_item = |r: &Classified<'_>| r.in_force && r.new_item == Some(idx);
+    if same_items_in_file(before, item).next().is_none() || records.iter().any(about_item) {
+        return false;
+    }
+    let Some(in_utc) = item_hash_with_times_in_utc(field, item) else {
+        return false;
+    };
     let keys = [ItemKeys::of(field, item)];
-    let in_utc = item_hash_with_times_in_utc(field, item)?;
-    records
+    let earlier: Vec<&MetaRecord> = records
         .iter()
         .rev()
         .filter(|r| r.in_force && r.new_item.is_none())
-        .filter(|r| {
-            let has_hash = |_| r.rec.value_hash.as_ref() == Some(&in_utc);
-            find_record_item(field, r.rec, &keys, has_hash) == RecordItem::Found(0)
+        .map(|r| r.rec)
+        .filter(|rec| {
+            let has_hash = |_| rec.value_hash.as_ref() == Some(&in_utc);
+            find_record_item(field, rec, &keys, has_hash) == RecordItem::Found(0)
         })
-        .find_map(|r| r.rec.data.get(subkey).filter(|v| !v.is_null()))
+        .collect();
+    let set = |v: &&Value| !v.is_null();
+    before.split_keys.iter().all(|sk| {
+        let was = earlier.iter().find_map(|r| r.data.get(sk).filter(set));
+        let same = match (was, item.get(sk).filter(set)) {
+            (Some(was), Some(given)) => same_value(was, given),
+            (was, given) => was.is_none() && given.is_none(),
+        };
+        same && file_check(before, item, sk)
+            .is_none_or(|v| was.is_some_and(|was| same_value(v, was)))
+    })
 }
 
 struct Classified<'a> {
