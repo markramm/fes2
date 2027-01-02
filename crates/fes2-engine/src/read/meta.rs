@@ -10,7 +10,7 @@ use fes2_model::{
 };
 use fes2_patch::{
     compute_blake3_hex, compute_stale_anchor_diff, evaluate_verification_with_superseded_layers,
-    parse_entry_lenient, resolve_strict_jcs_field_value, ParsedEntry,
+    parse_entry_lenient, resolve_strict_jcs_field_value, ItemAnchors, ParsedEntry,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -257,10 +257,8 @@ pub(crate) fn read_meta_with_status_and_warnings(
         }
     }
     let inlined = records_retired_by_inline(&recs);
-    let mut latest_promoting_by_anchor: std::collections::HashMap<
-        (String, Option<String>, Option<String>),
-        String,
-    > = std::collections::HashMap::new();
+    let items = ItemAnchors::new(parsed);
+    let mut latest_promoting_by_anchor = std::collections::HashMap::new();
     for (idx, rec) in recs.iter().enumerate() {
         if rec.resolved
             || inlined.contains_key(&idx)
@@ -274,7 +272,7 @@ pub(crate) fn read_meta_with_status_and_warnings(
         {
             continue;
         }
-        let key = fes2_index::epistemic::verification_anchor_key(rec);
+        let key = fes2_index::epistemic::verification_anchor(rec, &items);
         if let Some(prev_id) = latest_promoting_by_anchor.insert(key, rec.id.clone()) {
             superseded_by
                 .entry(prev_id)

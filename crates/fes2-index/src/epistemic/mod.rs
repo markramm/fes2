@@ -10,7 +10,7 @@ use fes2_model::{
     records_retired_by_inline, CompromisedDep, EntryKey, EpistemicPolicySpec, EpistemicState,
     EpistemicSummary, ErrorCode, FesError, MetaRecord, ReadScope,
 };
-use fes2_patch::collapse_ascii_whitespace;
+use fes2_patch::{collapse_ascii_whitespace, ItemAnchor, ItemAnchors};
 use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -30,16 +30,31 @@ pub fn entry_level_supersede_key(source_ref: Option<&str>) -> Option<String> {
         .map(|s| format!("src:{s}"))
 }
 
-pub fn verification_anchor_key(rec: &MetaRecord) -> (String, Option<String>, Option<String>) {
-    let anchor_key = if rec.target == "quote" {
-        normalize_anchor_quote(rec.quote.as_deref()).or_else(|| rec.value_hash.clone())
-    } else {
-        normalize_anchor_quote(rec.quote.as_deref())
-    };
-    let entry_scope = (rec.target == "entry")
-        .then(|| entry_level_supersede_key(rec.source_ref.as_deref()))
-        .flatten();
-    (rec.target.clone(), anchor_key, entry_scope)
+/// What a verification is a check of. A later check with the same anchor replaces an earlier one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct VerificationAnchor {
+    pub target: String,
+    pub quote: Option<String>,
+    /// The source of a check of the whole entry.
+    pub entry_scope: Option<String>,
+    /// The item of a list, whose items all have the same `target`.
+    pub item: Option<ItemAnchor>,
+}
+
+pub fn verification_anchor(rec: &MetaRecord, items: &ItemAnchors<'_>) -> VerificationAnchor {
+    let quote = normalize_anchor_quote(rec.quote.as_deref());
+    VerificationAnchor {
+        target: rec.target.clone(),
+        quote: if rec.target == "quote" {
+            quote.or_else(|| rec.value_hash.clone())
+        } else {
+            quote
+        },
+        entry_scope: (rec.target == "entry")
+            .then(|| entry_level_supersede_key(rec.source_ref.as_deref()))
+            .flatten(),
+        item: items.of(rec),
+    }
 }
 
 pub use fes2_protocols::{
@@ -48,18 +63,12 @@ pub use fes2_protocols::{
     retires_superseded_record,
 };
 
-/// Returns the indices of active (latest, non-superseded) promoting `Verification` records per anchor.
-pub fn active_verification_indices(
-    records: &[MetaRecord],
-    policy: &EpistemicPolicySpec,
-) -> BTreeSet<usize> {
-    active_verification_indices_with_kbs(records, policy, None)
-}
-
-/// Library-aware variant of `active_verification_indices`. A record that an `inlined` marker names
+/// Returns the indices of active (latest, non-superseded) promoting `Verification` records per
+/// anchor. `items` finds the list item a record is about. A record that an `inlined` marker names
 /// is not active, so the newest check of the same anchor that no marker names counts instead.
 pub fn active_verification_indices_with_kbs(
     records: &[MetaRecord],
+    items: &ItemAnchors<'_>,
     policy: &EpistemicPolicySpec,
     known_kbs: Option<&[String]>,
 ) -> BTreeSet<usize> {
@@ -70,8 +79,7 @@ pub fn active_verification_indices_with_kbs(
         .collect();
     let inlined = records_retired_by_inline(records);
     let mut active = BTreeSet::new();
-    let mut latest_by_anchor: BTreeMap<(String, Option<String>, Option<String>), usize> =
-        BTreeMap::new();
+    let mut latest_by_anchor: BTreeMap<VerificationAnchor, usize> = BTreeMap::new();
     for (idx, rec) in records.iter().enumerate() {
         if !is_promoting_verification_with_kbs(rec, policy, known_kbs)
             || rec.resolved
@@ -84,7 +92,7 @@ pub fn active_verification_indices_with_kbs(
             active.insert(idx);
             continue;
         }
-        latest_by_anchor.insert(verification_anchor_key(rec), idx);
+        latest_by_anchor.insert(verification_anchor(rec, items), idx);
     }
     active.extend(latest_by_anchor.into_values());
     active

@@ -5,21 +5,20 @@ pub(crate) mod inline_ledger;
 pub(crate) mod proviso;
 pub(crate) mod proviso_common;
 pub(crate) mod proviso_sweep;
+mod supersede;
 
 use crate::authz::ScopedLibrary;
 use crate::library::KbHandle;
+use crate::meta::supersede::find_superseded_verification_id;
 use crate::read::locate_entry;
 use crate::read::meta::{read_meta_with_status, read_meta_with_status_and_warnings};
 use crate::write::lock::{acquire_locked_entry_target, LockedEntryTarget};
 use chrono::Utc;
-use fes2_index::epistemic::{
-    entry_level_supersede_key, is_migrated_meta_record, normalize_anchor_quote,
-};
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    records_retired_by_inline, Capability, EntryId, ErrorCode, FesError, MetaAnchorTarget,
-    MetaAppendRequest, MetaKind, MetaOutcome, MetaRecord, MetaResolveRequest, MetaStaleDiffOutcome,
-    MetaStaleDiffRequest, StaleDiffRecord,
+    Capability, EntryId, ErrorCode, FesError, MetaAnchorTarget, MetaAppendRequest, MetaKind,
+    MetaOutcome, MetaRecord, MetaResolveRequest, MetaStaleDiffOutcome, MetaStaleDiffRequest,
+    StaleDiffRecord,
 };
 use fes2_patch::anchor::compute_target_hash_with_data;
 use fes2_patch::{
@@ -132,24 +131,13 @@ pub fn exec_meta_append(
         req.author.clone()
     };
     let known_kbs = scoped.all_library_kb_names();
-    let target_compact = parsed_target.to_compact_string();
-    let supersedes = find_superseded_verification_id(
-        handle,
-        &eid,
-        req,
-        &SupersedeLookup {
-            target_compact: &target_compact,
-            value_hash: value_hash.as_deref(),
-            known_kbs: &known_kbs,
-        },
-    )?;
     let (now, rec_id) = next_meta_record_id();
-    let record = MetaRecord {
+    let mut record = MetaRecord {
         id: rec_id,
         ts: now,
         author: actor,
         kind: req.kind,
-        target: target_compact,
+        target: parsed_target.to_compact_string(),
         quote: req.quote.clone(),
         value_hash,
         anchored_excerpt,
@@ -158,10 +146,18 @@ pub fn exec_meta_append(
         scope: req.scope.clone(),
         verdict,
         resolved: req.resolved,
-        supersedes,
+        supersedes: None,
         data: req.data.clone(),
         note: req.note.clone(),
     };
+    record.supersedes = find_superseded_verification_id(
+        handle,
+        &eid,
+        &parsed,
+        &record,
+        req.supersedes.as_deref(),
+        &known_kbs,
+    )?;
     append_meta_record_line(handle, &eid, &record)?;
 
     index.sync_kb(&handle.as_disk_source())?;
@@ -505,95 +501,4 @@ fn validate_verification_verdict(raw: Option<&str>) -> Result<Option<String>, Fe
         }
     }
     Ok(lower)
-}
-
-struct SupersedeLookup<'a> {
-    target_compact: &'a str,
-    value_hash: Option<&'a str>,
-    known_kbs: &'a [String],
-}
-
-fn find_superseded_verification_id(
-    handle: &KbHandle,
-    eid: &EntryId,
-    req: &MetaAppendRequest,
-    lookup: &SupersedeLookup<'_>,
-) -> Result<Option<String>, FesError> {
-    if req.kind != MetaKind::Verification {
-        return Ok(None);
-    }
-    if let Some(explicit_raw) = req
-        .supersedes
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let existing = handle.read_active_meta_records(eid)?;
-        let Some(found) = existing.iter().find(|r| r.id == explicit_raw) else {
-            return Err(FesError::new(
-                ErrorCode::NotFound,
-                format!(
-                    "verification record '{explicit_raw}' not found on '{}:{}'",
-                    handle.name(),
-                    eid.as_str()
-                ),
-            ));
-        };
-        if found.kind != MetaKind::Verification {
-            return Err(FesError::new(
-                ErrorCode::InvalidArgument,
-                format!(
-                    "meta record '{explicit_raw}' has kind '{}'; --supersedes expects a verification record",
-                    found.kind.as_str()
-                ),
-            ));
-        }
-        return Ok(Some(explicit_raw.to_owned()));
-    }
-    let is_positive = req
-        .verdict
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .is_none_or(|v| v.eq_ignore_ascii_case("verified"))
-        && req.data.get("verified") != Some(&serde_json::Value::Bool(false));
-    if !is_positive {
-        return Ok(None);
-    }
-    let records = handle.read_active_meta_records(eid)?;
-    let inlined = records_retired_by_inline(&records);
-    let req_quote = normalize_anchor_quote(req.quote.as_deref());
-    let req_entry_key = (lookup.target_compact == "entry")
-        .then(|| entry_level_supersede_key(req.source_ref.as_deref()))
-        .flatten();
-    let policy = &handle.schema().epistemic;
-    let prev = records.iter().enumerate().rev().find(|(idx, r)| {
-        if r.kind != MetaKind::Verification
-            || inlined.contains_key(idx)
-            || r.resolved
-            || r.target != lookup.target_compact
-            || is_migrated_meta_record(r)
-            || !fes2_index::epistemic::is_promoting_verification_with_kbs(
-                r,
-                policy,
-                Some(lookup.known_kbs),
-            )
-        {
-            return false;
-        }
-        if lookup.target_compact == "quote" {
-            let hash_matches = lookup
-                .value_hash
-                .is_some_and(|vh| r.value_hash.as_deref() == Some(vh));
-            let quote_matches =
-                req_quote.is_some() && normalize_anchor_quote(r.quote.as_deref()) == req_quote;
-            hash_matches || quote_matches
-        } else if lookup.target_compact == "entry" {
-            normalize_anchor_quote(r.quote.as_deref()) == req_quote
-                && entry_level_supersede_key(r.source_ref.as_deref()) == req_entry_key
-        } else {
-            normalize_anchor_quote(r.quote.as_deref()) == req_quote
-        }
-    });
-    Ok(prev.map(|(_, r)| r.id.clone()))
 }
