@@ -153,13 +153,13 @@ fn every_view_gives_the_value_of_a_list_item_until_the_time_changes() {
     assert_eq!(out.stale_records.len(), 1, "{out:?}");
     assert!(!kb.file().contains("outcome"), "{}", kb.file());
 
-    // Once the value is back, the file gives it and the record is history.
+    // Once the value is back, `fes claims` still names the record it came from.
     kb.edit(LATER, AT);
     kb.inline();
     let got = claims(&kb).remove(0).verification;
     assert_eq!(got.outcome.as_deref(), Some("verified"));
     assert!(!got.stale, "{got:?}");
-    assert_eq!(got.record_id, None);
+    assert_eq!(got.record_id, Some(id));
 }
 
 #[test]
@@ -428,4 +428,58 @@ fn an_inline_that_stopped_before_the_ledger_is_finished_by_the_next() {
     kb.declare(&["claims[].outcome", "claims[].read"]);
     kb.inline();
     assert_eq!(frontmatter(&kb.file()), before);
+}
+
+/// Inline marks the record that gave the newest outcome. An older one, stale by then, must not give
+/// its outcome instead.
+#[test]
+fn claims_gives_the_newest_outcome_after_an_inline() {
+    for at in [String::new(), format!("    at: {AT}\n")] {
+        let fields = format!("claims:\n  - id: c1\n    assertion: old\n{at}    outcome: wrong\n");
+        let kb = Kb::new(&["claims[].outcome"], &fields);
+        kb.migrate();
+        kb.edit(
+            "    assertion: old\n",
+            "    assertion: new\n    outcome: verified\n",
+        );
+        kb.migrate();
+        let before = claims(&kb).remove(0).verification;
+        assert_eq!(before.outcome.as_deref(), Some("verified"));
+        assert!(!before.stale, "{before:?}");
+
+        kb.inline();
+        let item = &frontmatter(&kb.file())["claims"][0];
+        assert_eq!(item["assertion"], "new");
+        assert_eq!(item["outcome"], "verified");
+        assert_eq!(claims(&kb).remove(0).verification, before);
+    }
+}
+
+/// Writing the outcome back does not undo the check: who made it, when and against what still
+/// shows, and it goes stale with the claim.
+#[test]
+fn claims_still_shows_a_check_whose_outcome_inline_wrote_back() {
+    let fields = format!("claims:\n{}", claim("c1", ""));
+    let utc = parse_yaml_to_jcs_json(&fields).unwrap()["claims"][0].clone();
+    let kb = Kb::new(&["claims[].outcome"], &fields);
+    let data = json!({"source_key": "claims", "item_id": "c1", "outcome": "verified"});
+    let hash = compute_item_value_hash("claims", &utc).unwrap();
+    let mut check = record("r-1", "claims", hash, data);
+    check["kind"] = json!("verification");
+    check["verdict"] = json!("verified");
+    check["author"] = json!("ed");
+    check["source_ref"] = json!("https://example.org/source");
+    check["note"] = json!("read in full");
+    kb.write_ledger(&[check]);
+    let before = claims(&kb).remove(0).verification;
+    assert_eq!(before.verifier.as_deref(), Some("ed"));
+    assert_eq!(before.record_id.as_deref(), Some("r-1"));
+    assert!(before.verified_at.is_some() && before.source_ref.is_some() && before.note.is_some());
+
+    kb.inline();
+    assert!(kb.file().contains("outcome: verified"), "{}", kb.file());
+    assert_eq!(claims(&kb).remove(0).verification, before);
+
+    kb.edit("assertion: x", "assertion: y");
+    assert!(claims(&kb)[0].verification.stale);
 }

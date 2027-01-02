@@ -11,9 +11,9 @@ use crate::read::meta::format_skipped_meta_warning;
 use fes2_index::epistemic::is_migrated_meta_record;
 use fes2_index::{compute_epistemic_summary, SqliteIndex};
 use fes2_model::{
-    extract_item_id, extract_record_item_key, item_value_hashes, live_meta_records, Capability,
-    ClaimItem, ClaimVerificationState, ClaimsOutcome, ClaimsRequest, EntryId, FesError, MetaKind,
-    MetaRecord,
+    extract_item_id, extract_record_item_key, is_internal_meta_record, item_value_hashes,
+    Capability, ClaimItem, ClaimVerificationState, ClaimsOutcome, ClaimsRequest, EntryId, FesError,
+    MetaKind, MetaRecord,
 };
 use fes2_patch::{parse_entry_lenient, resolve_strict_jcs_field_value};
 use serde_json::Value;
@@ -117,8 +117,15 @@ fn record_source_key(rec: &MetaRecord) -> Option<&str> {
 }
 
 fn group_active_claim_meta_records(active: &[MetaRecord]) -> BTreeMap<String, Vec<MetaRecord>> {
+    let superseded: BTreeSet<&str> = active
+        .iter()
+        .filter_map(|r| r.supersedes.as_deref())
+        .collect();
     let mut by_item: BTreeMap<String, Vec<MetaRecord>> = BTreeMap::new();
-    for rec in live_meta_records(active) {
+    for rec in active {
+        if is_internal_meta_record(rec) || superseded.contains(rec.id.as_str()) {
+            continue;
+        }
         if record_source_key(rec) != Some("claims") {
             continue;
         }

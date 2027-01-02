@@ -19,6 +19,8 @@ Reproduced while fixing [[freshness-readers-honour-inlined-markers]]. Claim `k1`
 
 Skip the records that `records_retired_by_inline` (`fes2-model`) returns, or build on `live_meta_records`. Decide first what `verifier` and `verified_at` should show for a value that was written back: they come from the record today.
 
+Skipping them is not enough. An older record that no marker names can still be stale, and its outcome then wins over the one in the file: the review of [[moved-values-beside-a-timestamp-cannot-be-restored]] found this, and that change left `fes claims` as it was. So also let the file's own `outcome` win over a stale record. The test `claims_gives_the_newest_outcome_after_an_inline` holds the case. `claims_still_shows_a_check_whose_outcome_inline_wrote_back` holds what the view shows today about the check itself.
+
 ## Acceptance Criteria
 
 - [ ] The case above gives `outcome: verified` and `stale: false`.
